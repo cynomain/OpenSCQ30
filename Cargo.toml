@@ -9,6 +9,7 @@ members = [
     "i18n",
     "i18n-macros",
     "lib-has",
+    "flutter_ffi",
 ]
 resolver = "3"
 
