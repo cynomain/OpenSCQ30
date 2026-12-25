@@ -677,8 +677,12 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
                     *rfcomm_state.connect_status.lock().unwrap() = "connected".to_owned();
                 }
                 Err(err) => {
-                    record_log("ERROR", &format!("foreign RFCOMM connect failed for {mac_str}: {err}"));
-                    *rfcomm_state.connect_error.lock().unwrap() = Some(err.to_string());
+                    let detail = format!("{err:?}");
+                    record_log(
+                        "ERROR",
+                        &format!("foreign RFCOMM connect failed for {mac_str}: {detail}"),
+                    );
+                    *rfcomm_state.connect_error.lock().unwrap() = Some(detail);
                     *rfcomm_state.connect_status.lock().unwrap() = "error".to_owned();
                 }
             }
@@ -731,12 +735,24 @@ pub unsafe extern "C" fn openscq30_rfcomm_socket_ready(
     })
 }
 
+fn hex_preview(bytes: &[u8]) -> String {
+    let shown: Vec<String> = bytes.iter().take(24).map(|b| format!("{b:02x}")).collect();
+    if bytes.len() > 24 {
+        format!("{} ...", shown.join(" "))
+    } else {
+        shown.join(" ")
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_rfcomm_push_inbound(bytes_json: *const c_char) -> *mut c_char {
     ffi_guard("openscq30_rfcomm_push_inbound", || {
         let raw = unsafe { read_c_str(bytes_json) }?;
         let bytes: Vec<u8> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        record_log("INFO", &format!("RFCOMM RX {} bytes", bytes.len()));
+        record_log(
+            "INFO",
+            &format!("RFCOMM RX {} bytes: {}", bytes.len(), hex_preview(&bytes)),
+        );
         state().foreign_rfcomm.push_inbound(bytes)?;
         Ok(true)
     })
@@ -746,14 +762,14 @@ pub unsafe extern "C" fn openscq30_rfcomm_push_inbound(bytes_json: *const c_char
 pub extern "C" fn openscq30_rfcomm_drain_outbound() -> *mut c_char {
     ffi_guard("openscq30_rfcomm_drain_outbound", || {
         let (packets, close_requested) = state().foreign_rfcomm.drain_outbound();
-        if !packets.is_empty() || close_requested {
+        for pkt in &packets {
             record_log(
                 "INFO",
-                &format!(
-                    "RFCOMM TX drain: {} packet(s), close={close_requested}",
-                    packets.len()
-                ),
+                &format!("RFCOMM TX {} bytes: {}", pkt.len(), hex_preview(pkt)),
             );
+        }
+        if close_requested {
+            record_log("INFO", "RFCOMM TX close_requested=true");
         }
         Ok(OutboundDrain {
             packets,

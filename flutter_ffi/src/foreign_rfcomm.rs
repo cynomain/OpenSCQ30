@@ -42,6 +42,7 @@ pub struct ForeignConnectPoll {
 pub struct ForeignRfcommState {
     pub pending_open: Mutex<Option<PendingSocketOpen>>,
     pub inbound_tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    pub early_inbound: Mutex<VecDeque<Vec<u8>>>,
     pub outbound_queue: Mutex<VecDeque<Vec<u8>>>,
     pub status_tx: Mutex<Option<watch::Sender<ConnectionStatus>>>,
     pub connect_status: Mutex<String>,
@@ -54,6 +55,7 @@ impl Default for ForeignRfcommState {
         Self {
             pending_open: Mutex::new(None),
             inbound_tx: Mutex::new(None),
+            early_inbound: Mutex::new(VecDeque::new()),
             outbound_queue: Mutex::new(VecDeque::new()),
             status_tx: Mutex::new(None),
             connect_status: Mutex::new("idle".to_owned()),
@@ -67,6 +69,7 @@ impl ForeignRfcommState {
     pub fn reset_for_connect(&self) {
         *self.pending_open.lock().unwrap() = None;
         *self.inbound_tx.lock().unwrap() = None;
+        self.early_inbound.lock().unwrap().clear();
         self.outbound_queue.lock().unwrap().clear();
         *self.status_tx.lock().unwrap() = None;
         *self.connect_status.lock().unwrap() = "connecting".to_owned();
@@ -133,6 +136,8 @@ impl ForeignRfcommState {
         if let Some(tx) = guard.as_ref() {
             tx.try_send(bytes)
                 .map_err(|e| format!("inbound queue error: {e}"))?;
+        } else {
+            self.early_inbound.lock().unwrap().push_back(bytes);
         }
         Ok(())
     }
@@ -237,6 +242,10 @@ impl RfcommConnection for ForeignRfcommConnection {
 
     fn read_channel(&self) -> mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = mpsc::channel(100);
+        let mut early = self.state.early_inbound.lock().unwrap();
+        while let Some(pkt) = early.pop_front() {
+            let _ = tx.try_send(pkt);
+        }
         *self.state.inbound_tx.lock().unwrap() = Some(tx);
         rx
     }

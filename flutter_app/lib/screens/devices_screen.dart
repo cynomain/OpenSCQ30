@@ -367,8 +367,11 @@ class _AddDeviceSheetBody extends StatefulWidget {
 }
 
 class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
-  bool _isDemo = true;
+  bool _isDemo = false;
   late String _selectedModel;
+  String _modelQuery = '';
+  final _searchController = TextEditingController();
+  final _searchFocus = FocusNode();
   List<ConnectionDescriptor> _discovered = const [];
   bool _scanning = false;
 
@@ -379,6 +382,13 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
         ? widget.appController.models.first.model
         : 'SoundcoreA3947';
     _scan();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocus.dispose();
+    super.dispose();
   }
 
   Future<void> _scan() async {
@@ -397,6 +407,15 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
+    final q = _modelQuery.trim().toLowerCase();
+    final filteredModels = q.isEmpty
+        ? widget.appController.models
+        : widget.appController.models
+            .where((m) =>
+                m.name.toLowerCase().contains(q) ||
+                m.model.toLowerCase().contains(q))
+            .toList();
+
     return SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -424,11 +443,47 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
           ),
           const SizedBox(height: 14),
           Text(
-            'Select Model',
+            'Select Your Model (${filteredModels.length})',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
               color: p.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: p.surfaceContainer,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.outlineVariant.withValues(alpha: 0.6)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.search_rounded, size: 16, color: p.onSurfaceVariant),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      if (_modelQuery.isEmpty)
+                        Text(
+                          'Filter models (e.g. Q30, Liberty 4, Space One...)',
+                          style: TextStyle(
+                              fontSize: 13, color: p.onSurfaceVariant),
+                        ),
+                      EditableText(
+                        controller: _searchController,
+                        focusNode: _searchFocus,
+                        style: TextStyle(fontSize: 13, color: p.onSurface),
+                        cursorColor: p.primary,
+                        backgroundCursorColor: p.primaryContainer,
+                        onChanged: (v) => setState(() => _modelQuery = v),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 8),
@@ -436,10 +491,10 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
             height: 40,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: widget.appController.models.length,
+              itemCount: filteredModels.length,
               separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (ctx, i) {
-                final m = widget.appController.models[i];
+                final m = filteredModels[i];
                 return AppChip(
                   label: m.name.replaceFirst('Soundcore ', ''),
                   selected: _selectedModel == m.model,
