@@ -9,6 +9,15 @@
   gh pr create --repo cynomain/OpenSCQ30 --base master
   ```
 
+### Keeping Downstream Updates Easy
+
+Pulling updates downstream from `Oppzippy/OpenSCQ30` into this fork should remain low-friction and conflict-free:
+
+- **Minimize edits to upstream-tracked files.** Prefer adding new files, modules, or helper functions rather than heavily modifying existing upstream code.
+- **Keep fork-only additions isolated.** Place fork-specific docs, configs, and scripts in dedicated files (such as `AGENTS.md` and `.agents/`) rather than mixing them into upstream files like `README.md`, `justfile`, or CI workflows unless necessary.
+- **Avoid unrelated churn.** Do not reformat, rename, reorder, or refactor untouched upstream code. Keep diffs narrowly scoped to the task.
+- **Use small, focused commits.** Keep fork changes cleanly separated so merging or rebasing upstream `Oppzippy/OpenSCQ30` updates is straightforward and any conflicts are easy to resolve.
+
 ## Project Overview
 
 OpenSCQ30 is a Rust workspace (plus an Android Kotlin/Gradle app) for controlling Soundcore headphones and earbuds.
