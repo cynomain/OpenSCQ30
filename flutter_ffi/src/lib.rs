@@ -1,15 +1,16 @@
 mod foreign_rfcomm;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     ffi::{CStr, CString, c_char},
     panic::AssertUnwindSafe,
     path::PathBuf,
     str::FromStr,
     sync::{
-        Arc, OnceLock, RwLock,
+        Arc, Mutex, Once, OnceLock, RwLock,
         atomic::{AtomicU64, Ordering},
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use foreign_rfcomm::{ForeignConnectionBackends, ForeignRfcommState};
@@ -27,6 +28,76 @@ use serde::{Deserialize, Serialize};
 use strum::IntoEnumIterator;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
+
+const MAX_LOG_LINES: usize = 500;
+
+static LOG_INIT: Once = Once::new();
+static LOG_BUFFER: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+static LAST_PANIC: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn log_buffer() -> &'static Mutex<VecDeque<String>> {
+    LOG_BUFFER.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_LOG_LINES)))
+}
+
+fn last_panic_store() -> &'static Mutex<Option<String>> {
+    LAST_PANIC.get_or_init(|| Mutex::new(None))
+}
+
+fn timestamp_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn record_log(level: &str, msg: &str) {
+    let line = format!("[{}][rust][{}] {}", timestamp_ms(), level, msg);
+    match level {
+        "ERROR" => log::error!("{msg}"),
+        "WARN" => log::warn!("{msg}"),
+        _ => log::info!("{msg}"),
+    }
+    if let Ok(mut buf) = log_buffer().lock() {
+        if buf.len() >= MAX_LOG_LINES {
+            buf.pop_front();
+        }
+        buf.push_back(line);
+    }
+}
+
+fn init_logging() {
+    LOG_INIT.call_once(|| {
+        #[cfg(target_os = "android")]
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(log::LevelFilter::Debug)
+                .with_tag("openscq30-ffi"),
+        );
+
+        let prev_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let location = info
+                .location()
+                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                .unwrap_or_else(|| "unknown location".to_owned());
+            let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                (*s).to_owned()
+            } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "non-string panic payload".to_owned()
+            };
+            let detail = format!("PANIC at {location}: {payload}");
+            if let Ok(mut lp) = last_panic_store().lock() {
+                *lp = Some(detail.clone());
+            }
+            record_log("ERROR", &detail);
+            prev_hook(info);
+        }));
+
+        record_log("INFO", "openscq30-flutter-ffi logging initialized");
+    });
+}
 
 struct ActiveDevice {
     mac_address: MacAddr6,
@@ -54,15 +125,19 @@ struct AppState {
 static STATE: OnceLock<AppState> = OnceLock::new();
 
 fn state() -> &'static AppState {
-    STATE.get_or_init(|| AppState {
-        runtime: tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build tokio runtime"),
-        session: RwLock::new(None),
-        active_device: RwLock::new(None),
-        revision: Arc::new(AtomicU64::new(1)),
-        foreign_rfcomm: Arc::new(ForeignRfcommState::default()),
+    STATE.get_or_init(|| {
+        init_logging();
+        record_log("INFO", "Creating Tokio multi-thread runtime");
+        AppState {
+            runtime: tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("failed to build tokio runtime"),
+            session: RwLock::new(None),
+            active_device: RwLock::new(None),
+            revision: Arc::new(AtomicU64::new(1)),
+            foreign_rfcomm: Arc::new(ForeignRfcommState::default()),
+        }
     })
 }
 
@@ -99,11 +174,35 @@ fn err_json(msg: impl Into<String>) -> *mut c_char {
         .into_raw()
 }
 
-fn ffi_guard<F: FnOnce() -> Result<T, String>, T: Serialize>(f: F) -> *mut c_char {
+fn ffi_guard<F: FnOnce() -> Result<T, String>, T: Serialize>(op: &str, f: F) -> *mut c_char {
+    init_logging();
+    if let Ok(mut lp) = last_panic_store().lock() {
+        *lp = None;
+    }
     match std::panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(data)) => ok_json(data),
-        Ok(Err(err)) => err_json(err),
-        Err(_) => err_json("internal panic in openscq30-flutter-ffi"),
+        Ok(Err(err)) => {
+            record_log("ERROR", &format!("{op} failed: {err}"));
+            err_json(format!("{op}: {err}"))
+        }
+        Err(payload) => {
+            let captured = last_panic_store()
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or_else(|| {
+                    if let Some(s) = payload.downcast_ref::<&str>() {
+                        (*s).to_owned()
+                    } else if let Some(s) = payload.downcast_ref::<String>() {
+                        s.clone()
+                    } else {
+                        "unknown panic payload".to_owned()
+                    }
+                });
+            let msg = format!("{op} panicked: {captured}");
+            record_log("ERROR", &msg);
+            err_json(msg)
+        }
     }
 }
 
@@ -166,23 +265,26 @@ enum QuickPresetRequest {
 
 fn init_session_inner(db_path: Option<String>) -> Result<bool, String> {
     let app = state();
+    let resolved = match db_path {
+        Some(path) if !path.is_empty() => PathBuf::from(path),
+        _ => std::env::temp_dir().join("openscq30_flutter.sqlite"),
+    };
+    record_log("INFO", &format!("openscq30_init opening db at {}", resolved.display()));
+    if let Some(parent) = resolved.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let session = app
         .runtime
-        .block_on(async {
-            match db_path {
-                Some(path) if !path.is_empty() => OpenSCQ30Session::new(PathBuf::from(path)).await,
-                _ => {
-                    let temp = std::env::temp_dir().join("openscq30_flutter.sqlite");
-                    OpenSCQ30Session::new(temp).await
-                }
-            }
-        })
+        .block_on(OpenSCQ30Session::new(resolved))
         .map_err(|e| e.to_string())?;
     *app.session.write().map_err(|e| e.to_string())? = Some(Arc::new(session));
+    record_log("INFO", "openscq30_init succeeded");
     Ok(true)
 }
 
-fn with_session<T>(f: impl FnOnce(&OpenSCQ30Session, &tokio::runtime::Runtime) -> Result<T, String>) -> Result<T, String> {
+fn with_session<T>(
+    f: impl FnOnce(&OpenSCQ30Session, &tokio::runtime::Runtime) -> Result<T, String>,
+) -> Result<T, String> {
     let app = state();
     let guard = app.session.read().map_err(|e| e.to_string())?;
     let session = guard
@@ -207,7 +309,11 @@ fn build_device_snapshot(
         }
     }
     let quick_presets = runtime
-        .block_on(session.quick_preset_handler().quick_presets(active.device.as_ref()))
+        .block_on(
+            session
+                .quick_preset_handler()
+                .quick_presets(active.device.as_ref()),
+        )
         .map_err(|e| e.to_string())?;
 
     let model = active.device.model();
@@ -234,8 +340,19 @@ pub unsafe extern "C" fn openscq30_free_string(ptr: *mut c_char) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn openscq30_get_logs() -> *mut c_char {
+    ffi_guard("openscq30_get_logs", || {
+        let lines: Vec<String> = log_buffer()
+            .lock()
+            .map(|b| b.iter().cloned().collect())
+            .unwrap_or_default();
+        Ok(lines)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_init(db_path: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_init", || {
         let path = if db_path.is_null() {
             None
         } else {
@@ -247,7 +364,7 @@ pub unsafe extern "C" fn openscq30_init(db_path: *const c_char) -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn openscq30_device_models() -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_device_models", || {
         let models = DeviceModel::iter()
             .map(|model| DeviceModelInfo {
                 model,
@@ -260,7 +377,7 @@ pub extern "C" fn openscq30_device_models() -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn openscq30_paired_devices() -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_paired_devices", || {
         with_session(|session, rt| {
             rt.block_on(session.paired_devices())
                 .map_err(|e| e.to_string())
@@ -270,8 +387,9 @@ pub extern "C" fn openscq30_paired_devices() -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_pair(paired_device_json: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_pair", || {
         let raw = unsafe { read_c_str(paired_device_json) }?;
+        record_log("INFO", &format!("openscq30_pair: {raw}"));
         let device: PairedDevice = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         with_session(|session, rt| {
             rt.block_on(session.pair(device))
@@ -283,8 +401,9 @@ pub unsafe extern "C" fn openscq30_pair(paired_device_json: *const c_char) -> *m
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_unpair(mac_address: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_unpair", || {
         let mac_str = unsafe { read_c_str(mac_address) }?;
+        record_log("INFO", &format!("openscq30_unpair: {mac_str}"));
         let mac = MacAddr6::from_str(&mac_str).map_err(|e| e.to_string())?;
         with_session(|session, rt| {
             rt.block_on(session.unpair(mac))
@@ -299,8 +418,12 @@ pub unsafe extern "C" fn openscq30_list_devices(
     model_str: *const c_char,
     is_demo: bool,
 ) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_list_devices", || {
         let model_raw = unsafe { read_c_str(model_str) }?;
+        record_log(
+            "INFO",
+            &format!("openscq30_list_devices model={model_raw} is_demo={is_demo}"),
+        );
         let model: DeviceModel =
             serde_json::from_str(&format!(r#""{model_raw}""#)).map_err(|e| e.to_string())?;
         with_session(|session, rt| {
@@ -308,7 +431,17 @@ pub unsafe extern "C" fn openscq30_list_devices(
                 if is_demo {
                     session.list_demo_devices(model).await
                 } else {
-                    session.list_devices(model).await
+                    #[cfg(target_os = "android")]
+                    {
+                        let foreign = ForeignConnectionBackends {
+                            state: state().foreign_rfcomm.clone(),
+                        };
+                        session.list_devices_with_backends(&foreign, model).await
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        session.list_devices(model).await
+                    }
                 }
             })
             .map_err(|e| e.to_string())
@@ -318,8 +451,9 @@ pub unsafe extern "C" fn openscq30_list_devices(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_connect(mac_address: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_connect", || {
         let mac_str = unsafe { read_c_str(mac_address) }?;
+        record_log("INFO", &format!("openscq30_connect mac={mac_str}"));
         let mac = MacAddr6::from_str(&mac_str).map_err(|e| e.to_string())?;
 
         // Drop any previous active device inside Tokio runtime context
@@ -330,8 +464,22 @@ pub unsafe extern "C" fn openscq30_connect(mac_address: *const c_char) -> *mut c
 
         with_session(|session, rt| {
             let _guard = rt.enter();
+            // On Android, `session.connect` panics because `default_backends()` is None
+            // even for demo devices. Always use `connect_with_backends` on Android.
             let device = rt
-                .block_on(session.connect(mac))
+                .block_on(async {
+                    #[cfg(target_os = "android")]
+                    {
+                        let foreign = ForeignConnectionBackends {
+                            state: state().foreign_rfcomm.clone(),
+                        };
+                        session.connect_with_backends(&foreign, mac).await
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        session.connect(mac).await
+                    }
+                })
                 .map_err(|e| e.to_string())?;
 
             let rev = state().revision.clone();
@@ -360,6 +508,7 @@ pub unsafe extern "C" fn openscq30_connect(mac_address: *const c_char) -> *mut c
             };
             let snapshot = build_device_snapshot(&active, session, rt)?;
             *state().active_device.write().map_err(|e| e.to_string())? = Some(active);
+            record_log("INFO", &format!("openscq30_connect succeeded for {mac_str}"));
             Ok(snapshot)
         })
     })
@@ -367,7 +516,8 @@ pub unsafe extern "C" fn openscq30_connect(mac_address: *const c_char) -> *mut c
 
 #[unsafe(no_mangle)]
 pub extern "C" fn openscq30_disconnect() -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_disconnect", || {
+        record_log("INFO", "openscq30_disconnect");
         let _guard = state().runtime.enter();
         *state().active_device.write().map_err(|e| e.to_string())? = None;
         state().revision.fetch_add(1, Ordering::Relaxed);
@@ -377,7 +527,7 @@ pub extern "C" fn openscq30_disconnect() -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn openscq30_device_state() -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_device_state", || {
         let active_guard = state().active_device.read().map_err(|e| e.to_string())?;
         let Some(active) = active_guard.as_ref() else {
             return Ok(None);
@@ -388,8 +538,9 @@ pub extern "C" fn openscq30_device_state() -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_set_settings(entries_json: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_set_settings", || {
         let raw = unsafe { read_c_str(entries_json) }?;
+        record_log("INFO", &format!("openscq30_set_settings: {raw}"));
         let entries: Vec<SetSettingEntry> =
             serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         let pairs: Vec<(SettingId, Value)> = entries
@@ -413,8 +564,9 @@ pub unsafe extern "C" fn openscq30_set_settings(entries_json: *const c_char) -> 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_quick_preset_action(action_json: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_quick_preset_action", || {
         let raw = unsafe { read_c_str(action_json) }?;
+        record_log("INFO", &format!("openscq30_quick_preset_action: {raw}"));
         let req: QuickPresetRequest = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
 
         let active_guard = state().active_device.read().map_err(|e| e.to_string())?;
@@ -468,8 +620,9 @@ struct OutboundDrain {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_connect_foreign_start", || {
         let mac_str = unsafe { read_c_str(mac_address) }?;
+        record_log("INFO", &format!("openscq30_connect_foreign_start mac={mac_str}"));
         let mac = MacAddr6::from_str(&mac_str).map_err(|e| e.to_string())?;
 
         let session = state()
@@ -493,6 +646,7 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
         state().runtime.spawn(async move {
             match session.connect_with_backends(&backends, mac).await {
                 Ok(device) => {
+                    record_log("INFO", &format!("foreign RFCOMM connected for {mac_str}"));
                     let rev = state().revision.clone();
                     let mut change_rx = device.watch_for_changes();
                     let change_task = tokio::spawn(async move {
@@ -523,6 +677,7 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
                     *rfcomm_state.connect_status.lock().unwrap() = "connected".to_owned();
                 }
                 Err(err) => {
+                    record_log("ERROR", &format!("foreign RFCOMM connect failed for {mac_str}: {err}"));
                     *rfcomm_state.connect_error.lock().unwrap() = Some(err.to_string());
                     *rfcomm_state.connect_status.lock().unwrap() = "error".to_owned();
                 }
@@ -535,13 +690,14 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
 
 #[unsafe(no_mangle)]
 pub extern "C" fn openscq30_connect_foreign_poll() -> *mut c_char {
-    ffi_guard(|| Ok(state().foreign_rfcomm.poll()))
+    ffi_guard("openscq30_connect_foreign_poll", || Ok(state().foreign_rfcomm.poll()))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_rfcomm_select_uuid(uuids_json: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_rfcomm_select_uuid", || {
         let raw = unsafe { read_c_str(uuids_json) }?;
+        record_log("INFO", &format!("openscq30_rfcomm_select_uuid candidates={raw}"));
         let uuid_strs: Vec<String> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         let mut parsed = Vec::with_capacity(uuid_strs.len());
         for s in uuid_strs {
@@ -550,6 +706,7 @@ pub unsafe extern "C" fn openscq30_rfcomm_select_uuid(uuids_json: *const c_char)
             }
         }
         let chosen = state().foreign_rfcomm.select_dynamic_uuid(parsed)?;
+        record_log("INFO", &format!("openscq30_rfcomm_select_uuid chosen={chosen}"));
         Ok(chosen.to_string())
     })
 }
@@ -559,12 +716,16 @@ pub unsafe extern "C" fn openscq30_rfcomm_socket_ready(
     ok: bool,
     error_ptr: *const c_char,
 ) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_rfcomm_socket_ready", || {
         let err = if error_ptr.is_null() {
             None
         } else {
             Some(unsafe { read_c_str(error_ptr) }?)
         };
+        record_log(
+            if ok { "INFO" } else { "ERROR" },
+            &format!("openscq30_rfcomm_socket_ready ok={ok} err={err:?}"),
+        );
         state().foreign_rfcomm.complete_socket_open(ok, err)?;
         Ok(true)
     })
@@ -572,9 +733,10 @@ pub unsafe extern "C" fn openscq30_rfcomm_socket_ready(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn openscq30_rfcomm_push_inbound(bytes_json: *const c_char) -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_rfcomm_push_inbound", || {
         let raw = unsafe { read_c_str(bytes_json) }?;
         let bytes: Vec<u8> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        record_log("INFO", &format!("RFCOMM RX {} bytes", bytes.len()));
         state().foreign_rfcomm.push_inbound(bytes)?;
         Ok(true)
     })
@@ -582,8 +744,17 @@ pub unsafe extern "C" fn openscq30_rfcomm_push_inbound(bytes_json: *const c_char
 
 #[unsafe(no_mangle)]
 pub extern "C" fn openscq30_rfcomm_drain_outbound() -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_rfcomm_drain_outbound", || {
         let (packets, close_requested) = state().foreign_rfcomm.drain_outbound();
+        if !packets.is_empty() || close_requested {
+            record_log(
+                "INFO",
+                &format!(
+                    "RFCOMM TX drain: {} packet(s), close={close_requested}",
+                    packets.len()
+                ),
+            );
+        }
         Ok(OutboundDrain {
             packets,
             close_requested,
@@ -593,7 +764,8 @@ pub extern "C" fn openscq30_rfcomm_drain_outbound() -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn openscq30_rfcomm_notify_disconnected() -> *mut c_char {
-    ffi_guard(|| {
+    ffi_guard("openscq30_rfcomm_notify_disconnected", || {
+        record_log("WARN", "RFCOMM disconnected notification received");
         state().foreign_rfcomm.notify_disconnected();
         state().revision.fetch_add(1, Ordering::Relaxed);
         Ok(true)
@@ -641,13 +813,25 @@ mod tests {
         })
         .to_string();
         let pair_c = CString::new(pair_payload).unwrap();
-        assert_eq!(take_json(unsafe { openscq30_pair(pair_c.as_ptr()) })["ok"], true);
+        assert_eq!(
+            take_json(unsafe { openscq30_pair(pair_c.as_ptr()) })["ok"],
+            true
+        );
 
         let mac_c = CString::new(mac).unwrap();
         let conn = take_json(unsafe { openscq30_connect(mac_c.as_ptr()) });
         assert_eq!(conn["ok"], true);
         assert_eq!(conn["data"]["connectionStatus"], "connected");
-        assert!(conn["data"]["categories"].as_object().unwrap().contains_key("equalizer"));
+        assert!(
+            conn["data"]["categories"]
+                .as_object()
+                .unwrap()
+                .contains_key("equalizer")
+        );
+
+        let logs = take_json(openscq30_get_logs());
+        assert_eq!(logs["ok"], true);
+        assert!(!logs["data"].as_array().unwrap().is_empty());
 
         let _ = take_json(openscq30_disconnect());
         let _ = std::fs::remove_file(&db);

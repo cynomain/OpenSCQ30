@@ -22,3 +22,8 @@ strum = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
 async-trait = { workspace = true }
 uuid = { workspace = true }
+tracing = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = { workspace = true }

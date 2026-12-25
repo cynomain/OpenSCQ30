@@ -7,14 +7,14 @@ on:
       - "flutter_app/**"
       - "flutter_ffi/**"
       - "lib/**"
-      - "scripts/build-flutter-*.sh"
+      - "scripts/build-flutter-*"
       - ".github/workflows/flutter-build.yml"
   pull_request:
     paths:
       - "flutter_app/**"
       - "flutter_ffi/**"
       - "lib/**"
-      - "scripts/build-flutter-*.sh"
+      - "scripts/build-flutter-*"
       - ".github/workflows/flutter-build.yml"
   workflow_dispatch:
 
@@ -103,32 +103,21 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build openscq30-flutter-ffi DLL
-        run: cargo build --release -p openscq30-flutter-ffi
-
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
 
-      - name: Build Flutter Windows release
-        working-directory: flutter_app
-        run: |
-          flutter pub get
-          flutter build windows --release
-
-      - name: Package Windows zip
+      - name: Build Windows release bundle
         shell: pwsh
-        run: |
-          Compress-Archive -Path "flutter_app\build\windows\x64\runner\Release\*" `
-            -DestinationPath "openscq30-flutter-windows-x64.zip" -Force
+        run: ./scripts/build-flutter-windows.ps1
 
       - name: Upload Windows bundle
         uses: actions/upload-artifact@v4
         with:
           name: openscq30-flutter-windows-x64
-          path: openscq30-flutter-windows-x64.zip
+          path: flutter_app/build/windows/openscq30-flutter-windows-x64.zip
 
   build-linux:
     name: Build Linux (x64)

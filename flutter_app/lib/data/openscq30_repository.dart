@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import '../models/openscq30_models.dart';
+import '../state/app_logger.dart';
 import 'android_rfcomm_channel.dart';
 
 abstract class OpenSCQ30Repository {
@@ -30,6 +31,7 @@ abstract class OpenSCQ30Repository {
   );
   Future<DeviceStateSnapshot> quickPresetAction(Map<String, dynamic> action);
   int pollRevision();
+  List<String> getNativeLogs();
 }
 
 typedef _FreeStringNative = ffi.Void Function(ffi.Pointer<Utf8>);
@@ -67,8 +69,12 @@ typedef _PollRevDart = int Function();
 /// work out of the box even before compiling the Rust shared library.
 OpenSCQ30Repository createOpenSCQ30Repository() {
   try {
-    return FfiOpenSCQ30Repository.open();
-  } catch (e) {
+    final repo = FfiOpenSCQ30Repository.open();
+    AppLogger.info('ffi', 'Loaded native openscq30_flutter_ffi library');
+    return repo;
+  } catch (e, st) {
+    AppLogger.warn('ffi', 'Native library unavailable, using demo fallback: $e');
+    AppLogger.error('ffi', 'Library load stack', e, st);
     return DemoFallbackRepository(
       fallbackReason: 'Native Rust library unavailable ($e). Using built-in demo.',
     );
@@ -80,6 +86,8 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
       : _freeString =
             lib.lookupFunction<_FreeStringNative, _FreeStringDart>(
                 'openscq30_free_string'),
+        _getLogs = lib.lookupFunction<_NoArgJsonNative, _NoArgJsonDart>(
+            'openscq30_get_logs'),
         _init = lib.lookupFunction<_OneStrJsonNative, _OneStrJsonDart>(
             'openscq30_init'),
         _deviceModels =
@@ -171,6 +179,7 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
   }
 
   final _FreeStringDart _freeString;
+  final _NoArgJsonDart _getLogs;
   final _OneStrJsonDart _init;
   final _NoArgJsonDart _deviceModels;
   final _NoArgJsonDart _pairedDevices;
@@ -419,6 +428,16 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
 
   @override
   int pollRevision() => _pollRevision();
+
+  @override
+  List<String> getNativeLogs() {
+    try {
+      final data = _unwrap(_getLogs()) as List<dynamic>;
+      return data.cast<String>();
+    } catch (e) {
+      return ['[dart][ERROR][ffi] Failed to read native logs: $e'];
+    }
+  }
 }
 
 /// Pure-Dart fallback mirroring `openscq30-lib`'s demo Liberty 4 NC so widget
@@ -718,6 +737,9 @@ class DemoFallbackRepository implements OpenSCQ30Repository {
 
   @override
   int pollRevision() => _revision;
+
+  @override
+  List<String> getNativeLogs() => const ['[demo] Pure-Dart demo repository active'];
 
   DeviceStateSnapshot _buildSnapshot() {
     const eqSpec = EqualizerSpec(

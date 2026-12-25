@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../data/android_rfcomm_channel.dart';
 import '../data/openscq30_repository.dart';
 import '../models/openscq30_models.dart';
+import 'app_logger.dart';
 
 class AppController extends ChangeNotifier {
   AppController({OpenSCQ30Repository? repository})
@@ -32,6 +33,12 @@ class AppController extends ChangeNotifier {
   List<PairedDevice> get pairedDevices => _pairedDevices;
   DeviceStateSnapshot? get activeDevice => _activeDevice;
 
+  List<String> get combinedLogs => [
+        ...AppLogger.dartLines,
+        '--- Native Rust FFI Logs ---',
+        ..._repo.getNativeLogs(),
+      ];
+
   Future<void> initialize({
     bool autoConnectFirstDemo = true,
     bool enablePolling = true,
@@ -41,9 +48,11 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       final dbPath = _repo.isNativeBackend ? await _resolveDbPath() : ':memory:';
+      AppLogger.info('app', 'Initializing repository (native=${_repo.isNativeBackend}, db=$dbPath)');
       await _repo.init(dbPath);
       _models = await _repo.deviceModels();
       _pairedDevices = await _repo.pairedDevices();
+      AppLogger.info('app', 'Loaded ${_models.length} models, ${_pairedDevices.length} paired devices');
 
       if (_pairedDevices.isEmpty && autoConnectFirstDemo) {
         final demos = await _repo.listDevices('SoundcoreA3947', isDemo: true);
@@ -65,7 +74,8 @@ class AppController extends ChangeNotifier {
       if (enablePolling) {
         _startRevisionPolling();
       }
-    } catch (e) {
+    } catch (e, st) {
+      AppLogger.error('app', 'Initialize failed', e, st);
       _errorMessage = e.toString();
     } finally {
       _isLoading = false;
@@ -77,7 +87,8 @@ class AppController extends ChangeNotifier {
     try {
       final dir = await getApplicationSupportDirectory();
       return '${dir.path}${Platform.pathSeparator}openscq30.sqlite';
-    } catch (_) {
+    } catch (e) {
+      AppLogger.warn('app', 'getApplicationSupportDirectory failed: $e');
       return '${Directory.systemTemp.path}${Platform.pathSeparator}openscq30.sqlite';
     }
   }
@@ -93,7 +104,9 @@ class AppController extends ChangeNotifier {
           _activeDevice = await _repo.deviceState();
           _syncAndroidNotification();
           notifyListeners();
-        } catch (_) {}
+        } catch (e, st) {
+          AppLogger.error('app', 'Revision poll refresh failed', e, st);
+        }
       }
     });
   }
@@ -102,11 +115,14 @@ class AppController extends ChangeNotifier {
     _isBusy = true;
     _errorMessage = null;
     notifyListeners();
+    AppLogger.info('app', 'Connecting to $macAddress');
     try {
       _activeDevice = await _repo.connect(macAddress);
       _lastRevision = _activeDevice?.revision ?? _repo.pollRevision();
+      AppLogger.info('app', 'Connected to ${_activeDevice?.modelName} ($macAddress)');
       _syncAndroidNotification();
-    } catch (e) {
+    } catch (e, st) {
+      AppLogger.error('app', 'Connect to $macAddress failed', e, st);
       _errorMessage = 'Failed to connect: $e';
     } finally {
       _isBusy = false;

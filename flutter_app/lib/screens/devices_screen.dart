@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Icons;
 import 'package:prism_ui/prism_ui.dart' as prism;
@@ -251,7 +252,94 @@ class DevicesScreen extends StatelessWidget {
             ],
           ),
         ),
+        const AppSectionHeader(
+          title: 'Diagnostics & Logs',
+          subtitle: 'Inspect or copy Rust FFI + Dart + Bluetooth logs',
+        ),
+        AppCard(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Expanded(
+                child: AppButton(
+                  label: 'View Logs',
+                  icon: Icons.terminal_rounded,
+                  primary: false,
+                  onPressed: () => _openLogsSheet(context),
+                ),
+              ),
+              const SizedBox(width: 10),
+              AppButton(
+                label: 'Copy Logs',
+                icon: Icons.copy_rounded,
+                primary: false,
+                onPressed: () {
+                  final text = appController.combinedLogs.join('\n');
+                  Clipboard.setData(ClipboardData(text: text));
+                },
+              ),
+            ],
+          ),
+        ),
       ],
+    );
+  }
+
+  void _openLogsSheet(BuildContext context) {
+    final lines = appController.combinedLogs;
+    final joined = lines.join('\n');
+    showAppSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final p = AppPalette.of(ctx);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Diagnostic Logs (${lines.length} lines)',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: p.onSurface,
+                    ),
+                  ),
+                ),
+                AppButton(
+                  label: 'Copy',
+                  icon: Icons.copy_rounded,
+                  primary: false,
+                  onPressed: () =>
+                      Clipboard.setData(ClipboardData(text: joined)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: p.surfaceContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: SingleChildScrollView(
+                  child: Text(
+                    joined.isEmpty ? '(No logs yet)' : joined,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      color: p.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 

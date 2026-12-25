@@ -4348,8 +4348,10 @@ dependencies = [
 name = "openscq30-flutter-ffi"
 version = "2.13.0"
 dependencies = [
+ "android_logger",
  "async-trait",
  "indexmap 2.14.2",
+ "log",
  "macaddr",
  "openscq30-i18n",
  "openscq30-lib",
@@ -4357,6 +4359,7 @@ dependencies = [
  "serde_json",
  "strum 0.28.0",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

@@ -171,6 +171,7 @@ class _AdaptiveHomeShell extends StatelessWidget {
         if (appController.errorMessage != null)
           _ErrorBanner(
             message: appController.errorMessage!,
+            onOpenLogs: () => onSelectTab(3),
             onDismiss: appController.clearError,
           ),
         Expanded(
@@ -456,9 +457,14 @@ class _PrismSideNav extends StatelessWidget {
 }
 
 class _ErrorBanner extends StatelessWidget {
-  const _ErrorBanner({required this.message, required this.onDismiss});
+  const _ErrorBanner({
+    required this.message,
+    required this.onOpenLogs,
+    required this.onDismiss,
+  });
 
   final String message;
+  final VoidCallback onOpenLogs;
   final VoidCallback onDismiss;
 
   @override
@@ -480,6 +486,20 @@ class _ErrorBanner extends StatelessWidget {
             child: Text(
               message,
               style: TextStyle(fontSize: 12, color: p.onErrorContainer),
+            ),
+          ),
+          GestureDetector(
+            onTap: onOpenLogs,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Text(
+                'Logs',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: p.onErrorContainer,
+                ),
+              ),
             ),
           ),
           GestureDetector(
