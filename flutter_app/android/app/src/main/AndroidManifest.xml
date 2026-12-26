@@ -37,6 +37,36 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- Android Home Screen Widget -->
+        <receiver
+            android:name=".OpenScWidgetProvider"
+            android:exported="true"
+            android:label="OpenSC">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/opensc_widget_info" />
+        </receiver>
+
+        <!-- Broadcast receiver for Home Widget & Persistent Notification ambient actions -->
+        <receiver
+            android:name=".OpenScActionReceiver"
+            android:exported="false" />
+
+        <!-- Android Quick Settings Tile -->
+        <service
+            android:name=".OpenScTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_opensc"
+            android:label="OpenSC"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

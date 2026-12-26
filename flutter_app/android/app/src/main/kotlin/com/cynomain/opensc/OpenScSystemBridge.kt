@@ -1,0 +1,208 @@
+package com.cynomain.opensc
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.service.quicksettings.TileService
+import androidx.core.content.ContextCompat
+
+data class OpenScSurfaceState(
+    val connected: Boolean,
+    val deviceName: String,
+    val batteryText: String,
+    val ambientMode: String, // "anc" | "normal" | "transparency" | ""
+    val showNotification: Boolean,
+)
+
+object OpenScSystemBridge {
+    private const val PREFS = "opensc_surface_state"
+    private const val NOTIF_CHANNEL_ID = "openscq30_device_status"
+    private const val NOTIF_ID = 3030
+
+    const val ACTION_SET_AMBIENT = "com.cynomain.opensc.ACTION_SET_AMBIENT"
+    const val EXTRA_MODE = "mode"
+
+    @Volatile
+    var onAmbientAction: ((String) -> Unit)? = null
+
+    @Volatile
+    var pendingAmbientAction: String? = null
+
+    fun saveState(context: Context, state: OpenScSurfaceState) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("connected", state.connected)
+            .putString("deviceName", state.deviceName)
+            .putString("batteryText", state.batteryText)
+            .putString("ambientMode", state.ambientMode)
+            .putBoolean("showNotification", state.showNotification)
+            .apply()
+    }
+
+    fun loadState(context: Context): OpenScSurfaceState {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return OpenScSurfaceState(
+            connected = p.getBoolean("connected", false),
+            deviceName = p.getString("deviceName", "OpenSC") ?: "OpenSC",
+            batteryText = p.getString("batteryText", "") ?: "",
+            ambientMode = p.getString("ambientMode", "") ?: "",
+            showNotification = p.getBoolean("showNotification", true),
+        )
+    }
+
+    fun syncAllSurfaces(context: Context, state: OpenScSurfaceState) {
+        saveState(context, state)
+        OpenScWidgetProvider.updateAll(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            TileService.requestListeningState(
+                context,
+                ComponentName(context, OpenScTileService::class.java),
+            )
+        }
+        if (state.connected && state.showNotification) {
+            showStatusNotification(context, state)
+        } else {
+            clearStatusNotification(context)
+        }
+    }
+
+    fun dispatchAmbientAction(context: Context, mode: String) {
+        val cb = onAmbientAction
+        if (cb != null) {
+            cb(mode)
+            return
+        }
+        // App process was background-killed: store pending action and open MainActivity.
+        pendingAmbientAction = mode
+        val launch = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_MODE, mode)
+        }
+        context.startActivity(launch)
+    }
+
+    fun ambientActionPendingIntent(
+        context: Context,
+        mode: String,
+        requestCode: Int,
+    ): PendingIntent {
+        val intent = Intent(context, OpenScActionReceiver::class.java).apply {
+            action = ACTION_SET_AMBIENT
+            putExtra(EXTRA_MODE, mode)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    fun createNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                NOTIF_CHANNEL_ID,
+                "Device Status",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Persistent battery & ambient sound controls for connected devices"
+            }
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.createNotificationChannel(channel)
+        }
+    }
+
+    fun showStatusNotification(context: Context, state: OpenScSurfaceState) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        createNotificationChannel(context)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val modeLabel = when (state.ambientMode) {
+            "anc" -> "ANC"
+            "normal" -> "Normal"
+            "transparency" -> "Transparency"
+            else -> ""
+        }
+        val bodyParts = listOf(state.batteryText, modeLabel).filter { it.isNotBlank() }
+        val body = if (bodyParts.isEmpty()) "Connected" else bodyParts.joinToString("  •  ")
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, NOTIF_CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }
+        builder
+            .setContentTitle(state.deviceName)
+            .setContentText(body)
+            .setSmallIcon(R.drawable.ic_qs_opensc)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentIntent)
+
+        // Attach one-tap ambient mode actions directly in the persistent notification.
+        val actions = listOf(
+            Triple("anc", if (state.ambientMode == "anc") "• ANC" else "ANC", 101),
+            Triple("normal", if (state.ambientMode == "normal") "• Normal" else "Normal", 102),
+            Triple(
+                "transparency",
+                if (state.ambientMode == "transparency") "• Transp." else "Transp.",
+                103,
+            ),
+        )
+        for ((mode, label, reqCode) in actions) {
+            val pi = ambientActionPendingIntent(context, mode, reqCode)
+            val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Notification.Action.Builder(
+                    Icon.createWithResource(context, R.drawable.ic_qs_opensc),
+                    label,
+                    pi,
+                ).build()
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Action.Builder(R.drawable.ic_qs_opensc, label, pi).build()
+            }
+            builder.addAction(action)
+        }
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(NOTIF_ID, builder.build())
+    }
+
+    fun clearStatusNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(NOTIF_ID)
+    }
+}
+
+class OpenScActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != OpenScSystemBridge.ACTION_SET_AMBIENT) return
+        val mode = intent.getStringExtra(OpenScSystemBridge.EXTRA_MODE) ?: return
+        OpenScSystemBridge.dispatchAmbientAction(context, mode)
+    }
+}

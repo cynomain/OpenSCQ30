@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/android_rfcomm_channel.dart';
 import '../data/openscq30_repository.dart';
@@ -15,22 +16,27 @@ class AppController extends ChangeNotifier {
 
   final OpenSCQ30Repository _repo;
 
+  static const _kPersistentNotification = 'persistent_notification_enabled';
+
   bool _isLoading = true;
   bool _isBusy = false;
   bool _isReconnecting = false;
   bool _userDisconnected = false;
   bool _disposed = false;
+  bool _persistentNotificationEnabled = true;
   int _reconnectGen = 0;
   String? _errorMessage;
   List<DeviceModelInfo> _models = const [];
   List<PairedDevice> _pairedDevices = const [];
   DeviceStateSnapshot? _activeDevice;
   Timer? _pollTimer;
+  StreamSubscription<Map<Object?, Object?>>? _androidEventsSub;
   int _lastRevision = 0;
 
   bool get isLoading => _isLoading;
   bool get isBusy => _isBusy;
   bool get isReconnecting => _isReconnecting;
+  bool get persistentNotificationEnabled => _persistentNotificationEnabled;
   String? get errorMessage => _errorMessage;
   bool get isNativeBackend => _repo.isNativeBackend;
   String? get backendStatusMessage => _repo.backendStatusMessage;
@@ -52,6 +58,8 @@ class AppController extends ChangeNotifier {
     _errorMessage = null;
     notifyListeners();
     try {
+      unawaited(_loadPreferences());
+      _listenAndroidSystemActions();
       final dbPath = _repo.isNativeBackend ? await _resolveDbPath() : ':memory:';
       AppLogger.info('app', 'Initializing repository (native=${_repo.isNativeBackend}, db=$dbPath)');
       await _repo.init(dbPath);
@@ -220,7 +228,7 @@ class AppController extends ChangeNotifier {
     try {
       await _repo.disconnect();
       _activeDevice = null;
-      await AndroidRfcommChannel.clearStatusNotification();
+      _syncAndroidNotification();
     } catch (e) {
       _errorMessage = e.toString();
     } finally {
@@ -279,7 +287,7 @@ class AppController extends ChangeNotifier {
         _cancelReconnect();
         await _repo.disconnect();
         _activeDevice = null;
-        await AndroidRfcommChannel.clearStatusNotification();
+        _syncAndroidNotification();
       }
       await _repo.unpair(macAddress);
       _pairedDevices = await _repo.pairedDevices();
@@ -382,29 +390,110 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> _loadPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getBool(_kPersistentNotification);
+      if (saved != null && saved != _persistentNotificationEnabled && !_disposed) {
+        _persistentNotificationEnabled = saved;
+        notifyListeners();
+        _syncAndroidNotification();
+      }
+    } catch (_) {}
+  }
+
+  void setPersistentNotificationEnabled(bool enabled) {
+    if (_persistentNotificationEnabled == enabled) return;
+    _persistentNotificationEnabled = enabled;
+    notifyListeners();
+    _syncAndroidNotification();
+    unawaited(_savePersistentNotification(enabled));
+  }
+
+  Future<void> _savePersistentNotification(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kPersistentNotification, enabled);
+    } catch (_) {}
+  }
+
+  void _listenAndroidSystemActions() {
+    if (!AndroidRfcommChannel.isSupported || _androidEventsSub != null) return;
+    _androidEventsSub = AndroidRfcommChannel.inboundEvents.listen((event) {
+      if (event['type'] == 'setAmbientMode' && event['mode'] is String) {
+        setAmbientModeByKind(event['mode'] as String);
+      }
+    });
+  }
+
+  /// Switches the active device's ambient sound mode by normalized kind
+  /// (`'anc'`, `'normal'`, `'transparency'`, or `'cycle'`).
+  Future<void> setAmbientModeByKind(String kind) async {
+    final device = _activeDevice;
+    if (device == null) return;
+    final ambient = device.setting('ambientSoundMode');
+    if (ambient is! SelectSetting || ambient.select.options.isEmpty) return;
+
+    String targetKind = kind.toLowerCase();
+    if (targetKind == 'cycle') {
+      final cur = _ambientKindOf(ambient.value);
+      targetKind = switch (cur) {
+        'anc' => 'normal',
+        'normal' => 'transparency',
+        _ => 'anc',
+      };
+    }
+
+    final match = ambient.select.options.where((opt) {
+      return _ambientKindOf(opt) == targetKind;
+    }).firstOrNull;
+    if (match == null) return;
+    await updateSetting('ambientSoundMode', encodeSettingValue('string', match));
+  }
+
+  String _ambientKindOf(String value) {
+    final low = value.toLowerCase();
+    if (low.contains('noisecanceling')) return 'anc';
+    if (low.contains('transparency')) return 'transparency';
+    if (low.contains('normal')) return 'normal';
+    return '';
+  }
+
   void _syncAndroidNotification() {
     if (!AndroidRfcommChannel.isSupported) return;
     final d = _activeDevice;
     if (d == null || !d.isConnected) {
-      AndroidRfcommChannel.clearStatusNotification();
+      AndroidRfcommChannel.syncSystemSurfaces(
+        connected: false,
+        deviceName: 'OpenSC',
+        batteryText: '',
+        ambientMode: '',
+        showNotification: false,
+      );
       return;
     }
-    final parts = <String>[];
+    final batteryParts = <String>[];
     final left = d.setting('batteryLevelLeft');
     final right = d.setting('batteryLevelRight');
+    final caseBat = d.setting('caseBatteryLevel');
     final single = d.setting('batteryLevel');
     if (left is InformationSetting && right is InformationSetting) {
-      parts.add('L ${left.translatedValue} • R ${right.translatedValue}');
+      batteryParts.add('L ${left.translatedValue} • R ${right.translatedValue}');
+      if (caseBat is InformationSetting) {
+        batteryParts.add('Case ${caseBat.translatedValue}');
+      }
     } else if (single is InformationSetting) {
-      parts.add('Battery ${single.translatedValue}');
+      batteryParts.add('Battery ${single.translatedValue}');
     }
     final ambient = d.setting('ambientSoundMode');
-    if (ambient is SelectSetting) {
-      parts.add(ambient.select.labelFor(ambient.value));
-    }
-    AndroidRfcommChannel.updateStatusNotification(
-      title: d.modelName,
-      body: parts.isEmpty ? 'Connected' : parts.join('  |  '),
+    final ambientKind =
+        ambient is SelectSetting ? _ambientKindOf(ambient.value) : '';
+    AndroidRfcommChannel.syncSystemSurfaces(
+      connected: true,
+      deviceName: d.modelName,
+      batteryText: batteryParts.join(' • '),
+      ambientMode: ambientKind,
+      showNotification: _persistentNotificationEnabled,
     );
   }
 
@@ -418,6 +507,7 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     _cancelReconnect();
     _pollTimer?.cancel();
+    _androidEventsSub?.cancel();
     super.dispose();
   }
 }

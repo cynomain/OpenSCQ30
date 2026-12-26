@@ -77,6 +77,25 @@ class AndroidRfcommChannel {
     } catch (_) {}
   }
 
+  static Future<void> syncSystemSurfaces({
+    required bool connected,
+    required String deviceName,
+    required String batteryText,
+    required String ambientMode,
+    required bool showNotification,
+  }) async {
+    if (!isSupported) return;
+    try {
+      await _method.invokeMethod<bool>('syncSystemSurfaces', {
+        'connected': connected,
+        'deviceName': deviceName,
+        'batteryText': batteryText,
+        'ambientMode': ambientMode,
+        'showNotification': showNotification,
+      });
+    } catch (_) {}
+  }
+
   static Future<void> updateStatusNotification({
     required String title,
     required String body,

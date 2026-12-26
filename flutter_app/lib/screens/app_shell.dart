@@ -82,7 +82,7 @@ class _OpenSCQ30AppState extends State<OpenSCQ30App> {
                         defaultTargetPlatform == TargetPlatform.windows)
                     ? Column(
                         children: [
-                          const _WindowsTitleBar(),
+                          _WindowsTitleBar(appController: widget.appController),
                           Expanded(child: child),
                         ],
                       )
@@ -300,7 +300,9 @@ class _ErrorBanner extends StatelessWidget {
 }
 
 class _WindowsTitleBar extends StatefulWidget {
-  const _WindowsTitleBar();
+  const _WindowsTitleBar({required this.appController});
+
+  final AppController appController;
 
   static const _channel = MethodChannel('openscq30/window');
 
@@ -327,6 +329,8 @@ class _WindowsTitleBarState extends State<_WindowsTitleBar> {
   Future<void> _onNativeCall(MethodCall call) async {
     if (call.method == 'maximizedChanged' && call.arguments is bool && mounted) {
       setState(() => _maximized = call.arguments as bool);
+    } else if (call.method == 'setAmbientMode' && call.arguments is String) {
+      await widget.appController.setAmbientModeByKind(call.arguments as String);
     }
   }
 

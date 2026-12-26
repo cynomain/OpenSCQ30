@@ -315,6 +315,26 @@ class _AppSettingsPage extends StatelessWidget {
                       ),
                     ],
                   ),
+                  const AppSectionHeader(title: 'NOTIFICATIONS'),
+                  AppGroupedColumn(
+                    children: [
+                      AppRow(
+                        leading: const AppIconBadge(
+                          icon: Icons.notifications_active_rounded,
+                        ),
+                        title: 'Persistent Notification',
+                        subtitle: 'Quick ANC / Normal / Transparency controls',
+                        onTap: () => appController
+                            .setPersistentNotificationEnabled(
+                                !appController.persistentNotificationEnabled),
+                        trailing: AppSwitch(
+                          value: appController.persistentNotificationEnabled,
+                          onChanged:
+                              appController.setPersistentNotificationEnabled,
+                        ),
+                      ),
+                    ],
+                  ),
                   const AppSectionHeader(title: 'DIAGNOSTICS'),
                   AppGroupedColumn(
                     children: [
@@ -338,6 +358,41 @@ class _AppSettingsPage extends StatelessWidget {
                           final text = appController.combinedLogs.join('\n');
                           Clipboard.setData(ClipboardData(text: text));
                         },
+                      ),
+                    ],
+                  ),
+                  const AppSectionHeader(title: 'ABOUT'),
+                  AppGroupedColumn(
+                    children: [
+                      AppRow(
+                        leading: const AppIconBadge(
+                          icon: Icons.favorite_rounded,
+                        ),
+                        title: 'Upstream Project',
+                        subtitle: 'Based on OpenSCQ30 by Oppzippy (GPL-3.0)',
+                        trailing: Icon(Icons.copy_rounded,
+                            size: 18, color: cs.onSurfaceVariant),
+                        onTap: () => Clipboard.setData(
+                          const ClipboardData(
+                            text: 'https://github.com/Oppzippy/OpenSCQ30',
+                          ),
+                        ),
+                      ),
+                      AppRow(
+                        leading: const AppIconBadge(
+                          icon: Icons.code_rounded,
+                        ),
+                        title: 'Open Source Licenses',
+                        subtitle: 'openscq30-lib, Flutter, m3e_core & more',
+                        trailing: Icon(Icons.chevron_right_rounded,
+                            color: cs.onSurfaceVariant),
+                        onTap: () => showLicensePage(
+                          context: context,
+                          applicationName: 'OpenSC',
+                          applicationLegalese:
+                              'Based on OpenSCQ30 by Oppzippy (GPL-3.0).\n'
+                              'github.com/Oppzippy/OpenSCQ30',
+                        ),
                       ),
                     ],
                   ),

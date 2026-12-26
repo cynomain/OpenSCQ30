@@ -1,15 +1,10 @@
-package com.oppzippy.openscq30_flutter
+package com.cynomain.opensc
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -29,8 +24,6 @@ class MainActivity : FlutterActivity() {
         private const val METHOD_CHANNEL = "com.oppzippy.openscq30/bluetooth"
         private const val EVENT_CHANNEL = "com.oppzippy.openscq30/bluetooth_rx"
         private const val REQ_BT_PERMISSIONS = 3001
-        private const val NOTIF_CHANNEL_ID = "openscq30_device_status"
-        private const val NOTIF_ID = 3030
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -42,12 +35,24 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        createNotificationChannel()
+        OpenScSystemBridge.createNotificationChannel(this)
+        OpenScSystemBridge.onAmbientAction = { mode ->
+            mainHandler.post {
+                eventSink?.success(mapOf("type" to "setAmbientMode", "mode" to mode))
+            }
+        }
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     eventSink = events
+                    val pending = OpenScSystemBridge.pendingAmbientAction
+                    if (pending != null) {
+                        OpenScSystemBridge.pendingAmbientAction = null
+                        mainHandler.post {
+                            events?.success(mapOf("type" to "setAmbientMode", "mode" to pending))
+                        }
+                    }
                 }
 
                 override fun onCancel(arguments: Any?) {
@@ -77,14 +82,34 @@ class MainActivity : FlutterActivity() {
                         closeActiveSocket()
                         result.success(true)
                     }
+                    "syncSystemSurfaces" -> {
+                        val state = OpenScSurfaceState(
+                            connected = call.argument<Boolean>("connected") ?: false,
+                            deviceName = call.argument<String>("deviceName") ?: "OpenSC",
+                            batteryText = call.argument<String>("batteryText") ?: "",
+                            ambientMode = call.argument<String>("ambientMode") ?: "",
+                            showNotification = call.argument<Boolean>("showNotification") ?: true,
+                        )
+                        OpenScSystemBridge.syncAllSurfaces(this, state)
+                        result.success(true)
+                    }
                     "updateStatusNotification" -> {
-                        val title = call.argument<String>("title") ?: "OpenSCQ30"
+                        val title = call.argument<String>("title") ?: "OpenSC"
                         val body = call.argument<String>("body") ?: ""
-                        showStatusNotification(title, body)
+                        OpenScSystemBridge.syncAllSurfaces(
+                            this,
+                            OpenScSurfaceState(
+                                connected = true,
+                                deviceName = title,
+                                batteryText = body,
+                                ambientMode = "",
+                                showNotification = true,
+                            ),
+                        )
                         result.success(true)
                     }
                     "clearStatusNotification" -> {
-                        clearStatusNotification()
+                        OpenScSystemBridge.clearStatusNotification(this)
                         result.success(true)
                     }
                     else -> result.notImplemented()
@@ -269,63 +294,10 @@ class MainActivity : FlutterActivity() {
                 Manifest.permission.BLUETOOTH_CONNECT,
             ) == PackageManager.PERMISSION_GRANTED
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                NOTIF_CHANNEL_ID,
-                "Device Status",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Live battery and ambient sound status for connected Soundcore devices"
-            }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.createNotificationChannel(channel)
-        }
-    }
-
-    private fun showStatusNotification(title: String, body: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            launchIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, NOTIF_CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        val notif = builder
-            .setContentTitle(title)
-            .setContentText(body)
-            .setSmallIcon(applicationInfo.icon)
-            .setOngoing(true)
-            .setContentIntent(pendingIntent)
-            .build()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        nm?.notify(NOTIF_ID, notif)
-    }
-
-    private fun clearStatusNotification() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        nm?.cancel(NOTIF_ID)
-    }
-
     override fun onDestroy() {
+        OpenScSystemBridge.onAmbientAction = null
         closeActiveSocket()
-        clearStatusNotification()
+        OpenScSystemBridge.clearStatusNotification(this)
         ioExecutor.shutdownNow()
         super.onDestroy()
     }

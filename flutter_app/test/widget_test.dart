@@ -356,4 +356,38 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 100));
   });
+
+  test('setAmbientModeByKind switches and cycles ambient modes and toggles persistent notification',
+      () async {
+    final controller = AppController(repository: DemoFallbackRepository());
+    await controller.initialize(enablePolling: false);
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+
+    String currentMode() =>
+        (controller.activeDevice!.setting('ambientSoundMode') as SelectSetting)
+            .value
+            .toLowerCase();
+
+    await controller.setAmbientModeByKind('anc');
+    expect(currentMode(), contains('noisecanceling'));
+
+    await controller.setAmbientModeByKind('cycle');
+    expect(currentMode(), contains('normal'));
+
+    await controller.setAmbientModeByKind('cycle');
+    expect(currentMode(), contains('transparency'));
+
+    await controller.setAmbientModeByKind('cycle');
+    expect(currentMode(), contains('noisecanceling'));
+
+    expect(controller.persistentNotificationEnabled, isTrue);
+    controller.setPersistentNotificationEnabled(false);
+    expect(controller.persistentNotificationEnabled, isFalse);
+
+    controller.dispose();
+  });
 }
