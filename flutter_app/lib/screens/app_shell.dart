@@ -269,28 +269,27 @@ class _ErrorBanner extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
-        color: cs.errorContainer,
-        borderRadius: BorderRadius.circular(16),
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
         children: [
-          Icon(Icons.error_outline_rounded,
-              size: 18, color: cs.onErrorContainer),
+          Icon(Icons.info_outline_rounded, size: 18, color: cs.primary),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
-              style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
+              style: tt.bodySmall?.copyWith(color: cs.onSurface),
             ),
           ),
           TextButton(
             onPressed: onOpenLogs,
-            child: Text('Logs', style: TextStyle(color: cs.onErrorContainer)),
+            child: const Text('Logs'),
           ),
           IconButton(
             visualDensity: VisualDensity.compact,
             icon: Icon(Icons.close_rounded,
-                size: 18, color: cs.onErrorContainer),
+                size: 18, color: cs.onSurfaceVariant),
             onPressed: onDismiss,
           ),
         ],

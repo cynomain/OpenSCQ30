@@ -16,14 +16,14 @@ class AppController extends ChangeNotifier {
 
   final OpenSCQ30Repository _repo;
 
-  static const _kPersistentNotification = 'persistent_notification_enabled';
+  static const _kLiveNotification = 'live_notification_enabled';
 
   bool _isLoading = true;
   bool _isBusy = false;
   bool _isReconnecting = false;
   bool _userDisconnected = false;
   bool _disposed = false;
-  bool _persistentNotificationEnabled = true;
+  bool _liveNotificationEnabled = false;
   int _reconnectGen = 0;
   String? _errorMessage;
   List<DeviceModelInfo> _models = const [];
@@ -36,7 +36,7 @@ class AppController extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get isBusy => _isBusy;
   bool get isReconnecting => _isReconnecting;
-  bool get persistentNotificationEnabled => _persistentNotificationEnabled;
+  bool get liveNotificationEnabled => _liveNotificationEnabled;
   String? get errorMessage => _errorMessage;
   bool get isNativeBackend => _repo.isNativeBackend;
   String? get backendStatusMessage => _repo.backendStatusMessage;
@@ -68,7 +68,7 @@ class AppController extends ChangeNotifier {
       AppLogger.info('app', 'Loaded ${_models.length} models, ${_pairedDevices.length} paired devices');
 
       if (_pairedDevices.isNotEmpty && autoConnect) {
-        await connect(_pairedDevices.first.macAddress);
+        await connect(_pairedDevices.first.macAddress, silent: true);
       }
 
       if (enablePolling) {
@@ -199,7 +199,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> connect(String macAddress) async {
+  Future<void> connect(String macAddress, {bool silent = false}) async {
     _cancelReconnect();
     _userDisconnected = false;
     _isBusy = true;
@@ -213,7 +213,10 @@ class AppController extends ChangeNotifier {
       _syncAndroidNotification();
     } catch (e, st) {
       AppLogger.error('app', 'Connect to $macAddress failed', e, st);
-      _errorMessage = 'Failed to connect: $e';
+      if (!silent) {
+        _errorMessage =
+            'Device unavailable. Make sure it is powered on and connected via Bluetooth.';
+      }
     } finally {
       _isBusy = false;
       if (!_disposed) notifyListeners();
@@ -393,27 +396,30 @@ class AppController extends ChangeNotifier {
   Future<void> _loadPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getBool(_kPersistentNotification);
-      if (saved != null && saved != _persistentNotificationEnabled && !_disposed) {
-        _persistentNotificationEnabled = saved;
+      final saved = prefs.getBool(_kLiveNotification);
+      if (saved != null && saved != _liveNotificationEnabled && !_disposed) {
+        _liveNotificationEnabled = saved;
         notifyListeners();
         _syncAndroidNotification();
       }
     } catch (_) {}
   }
 
-  void setPersistentNotificationEnabled(bool enabled) {
-    if (_persistentNotificationEnabled == enabled) return;
-    _persistentNotificationEnabled = enabled;
+  void setLiveNotificationEnabled(bool enabled) {
+    if (_liveNotificationEnabled == enabled) return;
+    _liveNotificationEnabled = enabled;
+    if (enabled) {
+      unawaited(AndroidRfcommChannel.ensureLiveNotificationReady());
+    }
     notifyListeners();
     _syncAndroidNotification();
-    unawaited(_savePersistentNotification(enabled));
+    unawaited(_saveLiveNotification(enabled));
   }
 
-  Future<void> _savePersistentNotification(bool enabled) async {
+  Future<void> _saveLiveNotification(bool enabled) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_kPersistentNotification, enabled);
+      await prefs.setBool(_kLiveNotification, enabled);
     } catch (_) {}
   }
 
@@ -468,7 +474,7 @@ class AppController extends ChangeNotifier {
         deviceName: 'OpenSC',
         batteryText: '',
         ambientMode: '',
-        showNotification: false,
+        liveNotification: false,
       );
       return;
     }
@@ -493,7 +499,7 @@ class AppController extends ChangeNotifier {
       deviceName: d.modelName,
       batteryText: batteryParts.join(' • '),
       ambientMode: ambientKind,
-      showNotification: _persistentNotificationEnabled,
+      liveNotification: _liveNotificationEnabled,
     );
   }
 

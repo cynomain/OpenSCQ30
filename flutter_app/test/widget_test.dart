@@ -357,7 +357,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  test('setAmbientModeByKind switches and cycles ambient modes and toggles persistent notification',
+  test('setAmbientModeByKind switches and cycles ambient modes and toggles live notification',
       () async {
     final controller = AppController(repository: DemoFallbackRepository());
     await controller.initialize(enablePolling: false);
@@ -384,10 +384,44 @@ void main() {
     await controller.setAmbientModeByKind('cycle');
     expect(currentMode(), contains('noisecanceling'));
 
-    expect(controller.persistentNotificationEnabled, isTrue);
-    controller.setPersistentNotificationEnabled(false);
-    expect(controller.persistentNotificationEnabled, isFalse);
+    expect(controller.liveNotificationEnabled, isFalse);
+    controller.setLiveNotificationEnabled(true);
+    expect(controller.liveNotificationEnabled, isTrue);
+    controller.setLiveNotificationEnabled(false);
+    expect(controller.liveNotificationEnabled, isFalse);
 
     controller.dispose();
   });
+
+  test('offline startup auto-connect does not surface a scary error banner',
+      () async {
+    final repo = _OfflineRepo();
+    final controller = AppController(repository: repo);
+    await controller.initialize(enablePolling: false);
+    expect(controller.activeDevice, isNull);
+    expect(controller.errorMessage, isNull);
+
+    // Explicit user connect shows a calm, plain-language notice instead of raw exception.
+    await controller.connect('AA:BB:CC:DD:EE:FF');
+    expect(controller.errorMessage, isNotNull);
+    expect(controller.errorMessage, isNot(contains('StateError')));
+
+    controller.dispose();
+  });
+}
+
+class _OfflineRepo extends DemoFallbackRepository {
+  @override
+  Future<List<PairedDevice>> pairedDevices() async => const [
+        PairedDevice(
+          macAddress: 'AA:BB:CC:DD:EE:FF',
+          model: 'SoundcoreA3947',
+          isDemo: false,
+        ),
+      ];
+
+  @override
+  Future<DeviceStateSnapshot> connect(String macAddress) async {
+    throw StateError('RFCOMM socket connect failed: read ret: -1');
+  }
 }

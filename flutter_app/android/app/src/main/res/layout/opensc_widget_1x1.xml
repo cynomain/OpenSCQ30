@@ -3,7 +3,7 @@
     android:id="@+id/widget_1x1_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_btn_active"
+    android:background="@drawable/widget_bg"
     android:gravity="center"
     android:orientation="vertical"
     android:padding="8dp">
@@ -13,7 +13,8 @@
         android:layout_width="24dp"
         android:layout_height="24dp"
         android:contentDescription="OpenSC"
-        android:src="@drawable/ic_qs_opensc" />
+        android:src="@drawable/ic_qs_opensc"
+        android:tint="@color/widget_on_surface" />
 
     <TextView
         android:id="@+id/widget_1x1_label"
@@ -23,7 +24,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:text="OpenSC"
-        android:textColor="#FF1A1C24"
+        android:textColor="@color/widget_on_surface"
         android:textSize="11sp"
         android:textStyle="bold" />
 </LinearLayout>

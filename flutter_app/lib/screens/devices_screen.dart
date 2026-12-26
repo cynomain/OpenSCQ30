@@ -320,17 +320,16 @@ class _AppSettingsPage extends StatelessWidget {
                     children: [
                       AppRow(
                         leading: const AppIconBadge(
-                          icon: Icons.notifications_active_rounded,
+                          icon: Icons.sensors_rounded,
                         ),
-                        title: 'Persistent Notification',
-                        subtitle: 'Quick ANC / Normal / Transparency controls',
-                        onTap: () => appController
-                            .setPersistentNotificationEnabled(
-                                !appController.persistentNotificationEnabled),
+                        title: 'Live Notification',
+                        subtitle:
+                            'Optional Android 16 live status chip & ambient controls',
+                        onTap: () => appController.setLiveNotificationEnabled(
+                            !appController.liveNotificationEnabled),
                         trailing: AppSwitch(
-                          value: appController.persistentNotificationEnabled,
-                          onChanged:
-                              appController.setPersistentNotificationEnabled,
+                          value: appController.liveNotificationEnabled,
+                          onChanged: appController.setLiveNotificationEnabled,
                         ),
                       ),
                     ],

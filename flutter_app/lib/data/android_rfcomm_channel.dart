@@ -82,7 +82,7 @@ class AndroidRfcommChannel {
     required String deviceName,
     required String batteryText,
     required String ambientMode,
-    required bool showNotification,
+    required bool liveNotification,
   }) async {
     if (!isSupported) return;
     try {
@@ -91,28 +91,15 @@ class AndroidRfcommChannel {
         'deviceName': deviceName,
         'batteryText': batteryText,
         'ambientMode': ambientMode,
-        'showNotification': showNotification,
+        'liveNotification': liveNotification,
       });
     } catch (_) {}
   }
 
-  static Future<void> updateStatusNotification({
-    required String title,
-    required String body,
-  }) async {
+  static Future<void> ensureLiveNotificationReady() async {
     if (!isSupported) return;
     try {
-      await _method.invokeMethod<bool>('updateStatusNotification', {
-        'title': title,
-        'body': body,
-      });
-    } catch (_) {}
-  }
-
-  static Future<void> clearStatusNotification() async {
-    if (!isSupported) return;
-    try {
-      await _method.invokeMethod<bool>('clearStatusNotification');
+      await _method.invokeMethod<bool>('ensureLiveNotificationReady');
     } catch (_) {}
   }
 }

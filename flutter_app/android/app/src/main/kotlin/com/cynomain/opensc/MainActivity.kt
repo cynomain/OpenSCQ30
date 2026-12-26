@@ -88,28 +88,13 @@ class MainActivity : FlutterActivity() {
                             deviceName = call.argument<String>("deviceName") ?: "OpenSC",
                             batteryText = call.argument<String>("batteryText") ?: "",
                             ambientMode = call.argument<String>("ambientMode") ?: "",
-                            showNotification = call.argument<Boolean>("showNotification") ?: true,
+                            liveNotification = call.argument<Boolean>("liveNotification") ?: false,
                         )
                         OpenScSystemBridge.syncAllSurfaces(this, state)
                         result.success(true)
                     }
-                    "updateStatusNotification" -> {
-                        val title = call.argument<String>("title") ?: "OpenSC"
-                        val body = call.argument<String>("body") ?: ""
-                        OpenScSystemBridge.syncAllSurfaces(
-                            this,
-                            OpenScSurfaceState(
-                                connected = true,
-                                deviceName = title,
-                                batteryText = body,
-                                ambientMode = "",
-                                showNotification = true,
-                            ),
-                        )
-                        result.success(true)
-                    }
-                    "clearStatusNotification" -> {
-                        OpenScSystemBridge.clearStatusNotification(this)
+                    "ensureLiveNotificationReady" -> {
+                        handleEnsureLiveNotificationReady()
                         result.success(true)
                     }
                     else -> result.notImplemented()
@@ -117,18 +102,42 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    private fun handleEnsureLiveNotificationReady() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQ_BT_PERMISSIONS + 1,
+            )
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 36) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            if (nm != null && !nm.canPostPromotedNotifications()) {
+                try {
+                    val intent = android.content.Intent(
+                        android.provider.Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS,
+                    ).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                    startActivity(intent)
+                } catch (_: android.content.ActivityNotFoundException) {}
+            }
+        }
+    }
+
     private fun handleEnsurePermissions(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             result.success(true)
             return
         }
-        val requested = mutableListOf(
+        val requested = listOf(
             Manifest.permission.BLUETOOTH_CONNECT,
             Manifest.permission.BLUETOOTH_SCAN,
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            requested.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
         val needed = requested.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }

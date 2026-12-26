@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
 import android.service.quicksettings.TileService
 import androidx.core.content.ContextCompat
 
@@ -20,13 +21,15 @@ data class OpenScSurfaceState(
     val deviceName: String,
     val batteryText: String,
     val ambientMode: String, // "anc" | "normal" | "transparency" | ""
-    val showNotification: Boolean,
+    val liveNotification: Boolean,
 )
 
 object OpenScSystemBridge {
     private const val PREFS = "opensc_surface_state"
-    private const val NOTIF_CHANNEL_ID = "openscq30_device_status"
+    private const val NOTIF_CHANNEL_ID = "opensc_live_status"
     private const val NOTIF_ID = 3030
+    // Platform extra constant added in API 36.1; setting by key works on API 36.0+.
+    private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
     const val ACTION_SET_AMBIENT = "com.cynomain.opensc.ACTION_SET_AMBIENT"
     const val EXTRA_MODE = "mode"
@@ -43,7 +46,7 @@ object OpenScSystemBridge {
             .putString("deviceName", state.deviceName)
             .putString("batteryText", state.batteryText)
             .putString("ambientMode", state.ambientMode)
-            .putBoolean("showNotification", state.showNotification)
+            .putBoolean("liveNotification", state.liveNotification)
             .apply()
     }
 
@@ -54,7 +57,7 @@ object OpenScSystemBridge {
             deviceName = p.getString("deviceName", "OpenSC") ?: "OpenSC",
             batteryText = p.getString("batteryText", "") ?: "",
             ambientMode = p.getString("ambientMode", "") ?: "",
-            showNotification = p.getBoolean("showNotification", true),
+            liveNotification = p.getBoolean("liveNotification", false),
         )
     }
 
@@ -67,8 +70,8 @@ object OpenScSystemBridge {
                 ComponentName(context, OpenScTileService::class.java),
             )
         }
-        if (state.connected && state.showNotification) {
-            showStatusNotification(context, state)
+        if (state.connected && state.liveNotification) {
+            showLiveNotification(context, state)
         } else {
             clearStatusNotification(context)
         }
@@ -112,17 +115,17 @@ object OpenScSystemBridge {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 NOTIF_CHANNEL_ID,
-                "Device Status",
+                "Live Device Status",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Persistent battery & ambient sound controls for connected devices"
+                description = "Optional Live Notification with battery & ambient mode controls"
             }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.createNotificationChannel(channel)
         }
     }
 
-    fun showStatusNotification(context: Context, state: OpenScSurfaceState) {
+    fun showLiveNotification(context: Context, state: OpenScSurfaceState) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 context,
@@ -147,6 +150,12 @@ object OpenScSystemBridge {
             "transparency" -> "Transparency"
             else -> ""
         }
+        val chipLabel = when (state.ambientMode) {
+            "anc" -> "ANC"
+            "normal" -> "Normal"
+            "transparency" -> "Transp"
+            else -> "OpenSC"
+        }
         val bodyParts = listOf(state.batteryText, modeLabel).filter { it.isNotBlank() }
         val body = if (bodyParts.isEmpty()) "Connected" else bodyParts.joinToString("  •  ")
 
@@ -163,8 +172,12 @@ object OpenScSystemBridge {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(contentIntent)
+            .addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
 
-        // Attach one-tap ambient mode actions directly in the persistent notification.
+        if (Build.VERSION.SDK_INT >= 36) {
+            builder.setShortCriticalText(chipLabel)
+        }
+
         val actions = listOf(
             Triple("anc", if (state.ambientMode == "anc") "• ANC" else "ANC", 101),
             Triple("normal", if (state.ambientMode == "normal") "• Normal" else "Normal", 102),

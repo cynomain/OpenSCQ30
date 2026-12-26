@@ -1,7 +1,10 @@
 use std::{
     collections::{HashSet, VecDeque},
     panic::Location,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use async_trait::async_trait;
@@ -44,6 +47,7 @@ pub struct ForeignConnectPoll {
 }
 
 pub struct ForeignRfcommState {
+    pub generation: AtomicU64,
     pub pending_open: Mutex<Option<PendingSocketOpen>>,
     pub inbound_tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     pub early_inbound: Mutex<VecDeque<Vec<u8>>>,
@@ -57,6 +61,7 @@ pub struct ForeignRfcommState {
 impl Default for ForeignRfcommState {
     fn default() -> Self {
         Self {
+            generation: AtomicU64::new(0),
             pending_open: Mutex::new(None),
             inbound_tx: Mutex::new(None),
             early_inbound: Mutex::new(VecDeque::new()),
@@ -71,6 +76,7 @@ impl Default for ForeignRfcommState {
 
 impl ForeignRfcommState {
     pub fn reset_for_connect(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
         *lock_unpoisoned(&self.pending_open) = None;
         *lock_unpoisoned(&self.inbound_tx) = None;
         lock_unpoisoned(&self.early_inbound).clear();
@@ -153,7 +159,9 @@ impl ForeignRfcommState {
 
     pub fn drain_outbound(&self) -> (Vec<Vec<u8>>, bool) {
         let packets = lock_unpoisoned(&self.outbound_queue).drain(..).collect();
-        let should_close = *lock_unpoisoned(&self.close_requested);
+        let mut close_req = lock_unpoisoned(&self.close_requested);
+        let should_close = *close_req;
+        *close_req = false;
         (packets, should_close)
     }
 
@@ -204,6 +212,7 @@ impl RfcommBackend for ForeignRfcommBackend {
         mac_address: MacAddr6,
         service_selection_strategy: RfcommServiceSelectionStrategy,
     ) -> connection::Result<Arc<dyn RfcommConnection + Send + Sync>> {
+        let generation = self.state.generation.load(Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         {
             let mut pending = lock_unpoisoned(&self.state.pending_open);
@@ -230,18 +239,23 @@ impl RfcommBackend for ForeignRfcommBackend {
 
         Ok(Arc::new(ForeignRfcommConnection {
             state: self.state.clone(),
+            generation,
         }))
     }
 }
 
 struct ForeignRfcommConnection {
     state: Arc<ForeignRfcommState>,
+    generation: u64,
 }
 
 impl Drop for ForeignRfcommConnection {
     fn drop(&mut self) {
-        *lock_unpoisoned(&self.state.close_requested) = true;
-        self.state.notify_disconnected();
+        // Ignore stale drops from an older connection after a reconnect has started.
+        if self.state.generation.load(Ordering::SeqCst) == self.generation {
+            *lock_unpoisoned(&self.state.close_requested) = true;
+            self.state.notify_disconnected();
+        }
     }
 }
 
@@ -276,5 +290,30 @@ impl RfcommConnection for ForeignRfcommConnection {
             let (_, rx) = watch::channel(ConnectionStatus::Disconnected);
             rx
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_connection_drop_does_not_poison_reconnect() {
+        let state = Arc::new(ForeignRfcommState::default());
+        state.reset_for_connect();
+        let old_conn = ForeignRfcommConnection {
+            state: state.clone(),
+            generation: state.generation.load(Ordering::SeqCst),
+        };
+
+        // Start a newer connection before the old one finishes dropping on another task.
+        state.reset_for_connect();
+        let (status_tx, _) = watch::channel(ConnectionStatus::Connected);
+        *lock_unpoisoned(&state.status_tx) = Some(status_tx);
+
+        drop(old_conn);
+
+        assert!(!state.is_disconnected());
+        assert_eq!(state.drain_outbound().1, false);
     }
 }

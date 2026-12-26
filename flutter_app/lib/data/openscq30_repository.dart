@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -82,7 +83,7 @@ OpenSCQ30Repository createOpenSCQ30Repository() {
 }
 
 class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
-  FfiOpenSCQ30Repository._(ffi.DynamicLibrary lib)
+  FfiOpenSCQ30Repository._(this._libraryPath, ffi.DynamicLibrary lib)
       : _freeString =
             lib.lookupFunction<_FreeStringNative, _FreeStringDart>(
                 'openscq30_free_string'),
@@ -111,11 +112,6 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
         _deviceState =
             lib.lookupFunction<_NoArgJsonNative, _NoArgJsonDart>(
                 'openscq30_device_state'),
-        _setSettings = lib.lookupFunction<_OneStrJsonNative, _OneStrJsonDart>(
-            'openscq30_set_settings'),
-        _quickPresetAction =
-            lib.lookupFunction<_OneStrJsonNative, _OneStrJsonDart>(
-                'openscq30_quick_preset_action'),
         _pollRevision = lib.lookupFunction<_PollRevNative, _PollRevDart>(
             'openscq30_poll_revision'),
         _connectForeignStart =
@@ -145,7 +141,7 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
     Object? lastError;
     for (final path in candidates) {
       try {
-        return FfiOpenSCQ30Repository._(ffi.DynamicLibrary.open(path));
+        return FfiOpenSCQ30Repository._(path, ffi.DynamicLibrary.open(path));
       } catch (e) {
         lastError = e;
       }
@@ -178,6 +174,7 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
     ];
   }
 
+  final String _libraryPath;
   final _FreeStringDart _freeString;
   final _NoArgJsonDart _getLogs;
   final _OneStrJsonDart _init;
@@ -189,8 +186,6 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
   final _OneStrJsonDart _connect;
   final _NoArgJsonDart _disconnect;
   final _NoArgJsonDart _deviceState;
-  final _OneStrJsonDart _setSettings;
-  final _OneStrJsonDart _quickPresetAction;
   final _PollRevDart _pollRevision;
   final _OneStrJsonDart _connectForeignStart;
   final _NoArgJsonDart _connectForeignPoll;
@@ -233,6 +228,43 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
     } finally {
       malloc.free(cStr);
     }
+  }
+
+  // Run blocking FFI calls off the UI isolate so Android's RFCOMM TX/RX pump
+  // on the main isolate can flush packets and deliver ACKs without deadlocking.
+  Future<dynamic> _callWithStringAsync(String symbol, String arg) async {
+    final libPath = _libraryPath;
+    if (_androidTxTimer != null) {
+      unawaited(Future<void>.delayed(
+        const Duration(milliseconds: 5),
+        _drainOutboundOnce,
+      ));
+    }
+    final raw = await Isolate.run(() {
+      final lib = ffi.DynamicLibrary.open(libPath);
+      final fn = lib.lookupFunction<_OneStrJsonNative, _OneStrJsonDart>(symbol);
+      final free = lib.lookupFunction<_FreeStringNative, _FreeStringDart>(
+          'openscq30_free_string');
+      final cStr = arg.toNativeUtf8();
+      try {
+        final ptr = fn(cStr);
+        if (ptr == ffi.nullptr) {
+          throw StateError('FFI returned null pointer');
+        }
+        try {
+          return ptr.toDartString();
+        } finally {
+          free(ptr);
+        }
+      } finally {
+        malloc.free(cStr);
+      }
+    });
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    if (decoded['ok'] != true) {
+      throw StateError(decoded['error']?.toString() ?? 'Unknown FFI error');
+    }
+    return decoded['data'];
   }
 
   @override
@@ -376,7 +408,7 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
   void _startOutboundPump() {
     _androidTxTimer?.cancel();
     _androidTxTimer = Timer.periodic(
-      const Duration(milliseconds: 25),
+      const Duration(milliseconds: 15),
       (_) => _drainOutboundOnce(),
     );
   }
@@ -444,15 +476,18 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
     final payload = jsonEncode([
       for (final e in entries) {'settingId': e.settingId, 'value': e.value},
     ]);
-    final data = _callWithString(_setSettings, payload) as Map<String, dynamic>;
+    final data = await _callWithStringAsync('openscq30_set_settings', payload)
+        as Map<String, dynamic>;
     return DeviceStateSnapshot.fromJson(data);
   }
 
   @override
   Future<DeviceStateSnapshot> quickPresetAction(
       Map<String, dynamic> action) async {
-    final data = _callWithString(_quickPresetAction, jsonEncode(action))
-        as Map<String, dynamic>;
+    final data = await _callWithStringAsync(
+      'openscq30_quick_preset_action',
+      jsonEncode(action),
+    ) as Map<String, dynamic>;
     return DeviceStateSnapshot.fromJson(data);
   }
 
