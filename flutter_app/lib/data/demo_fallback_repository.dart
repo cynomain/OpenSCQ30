@@ -511,4 +511,7 @@ class DemoFallbackRepository implements OpenSCQ30Repository {
       quickPresets: List.unmodifiable(_quickPresets),
     );
   }
+
+  @override
+  void dispose() {}
 }

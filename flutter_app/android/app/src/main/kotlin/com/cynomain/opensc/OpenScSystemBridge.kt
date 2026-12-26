@@ -89,9 +89,12 @@ object OpenScSystemBridge {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_MODE, mode)
         }
-        context.startActivity(launch)
+        try {
+            context.startActivity(launch)
+        } catch (_: Exception) {
+            // Android 12+ may block background activity launches from BroadcastReceivers.
+        }
     }
 
     fun ambientActionPendingIntent(

@@ -106,7 +106,8 @@ List<ParsedEqProfile> _tryParseJson(
   for (var i = 0; i < items.length; i++) {
     final item = items[i];
     if (item is! Map) continue;
-    final name = (item['name'] as String?)?.trim();
+    final rawName = item['name'];
+    final name = rawName is String ? rawName.trim() : null;
     final label =
         (name != null && name.isNotEmpty) ? name : '$defaultName ${i + 1}';
 
@@ -126,7 +127,8 @@ List<ParsedEqProfile> _tryParseJson(
     // Poweramp EQ JSON: {"name": "...", "preamp": 0.0, "bands": [{"frequency": 100, "gain": 2.0}]}
     final bands = item['bands'];
     if (bands is List && bands.isNotEmpty) {
-      final preamp = (item['preamp'] as num?)?.toDouble() ?? 0.0;
+      final rawPreamp = item['preamp'];
+      final preamp = rawPreamp is num ? rawPreamp.toDouble() : 0.0;
       final points = <(double, double)>[];
       for (final b in bands) {
         if (b is Map && b['frequency'] is num && b['gain'] is num) {
@@ -174,8 +176,8 @@ ParsedEqProfile? _tryParseGraphicEq(
   EqualizerSpec spec,
   String defaultName,
 ) {
-  final idx = text.toLowerCase().indexOf('graphiceq:');
-  final body = idx >= 0 ? text.substring(idx + 'graphiceq:'.length) : text;
+  final header = RegExp(r'GraphicEQ\s*:', caseSensitive: false).firstMatch(text);
+  final body = header != null ? text.substring(header.end) : text;
   final points = <(double, double)>[];
   for (final segment in body.split(';')) {
     final nums = RegExp(r'[-+]?\d+(?:\.\d+)?')
@@ -253,7 +255,7 @@ double _biquadGainDb(
   double f,
   double fs,
 ) {
-  if (gainDb.abs() < 1e-6) return 0.0;
+  if (gainDb.abs() < 1e-6 || fc <= 0 || fc >= fs / 2 || q <= 0) return 0.0;
   final a = math.pow(10.0, gainDb / 40.0).toDouble();
   final w0 = 2.0 * math.pi * fc / fs;
   final cosW0 = math.cos(w0);
@@ -296,7 +298,8 @@ double _biquadGainDb(
       4.0 * (a0 * a1 + 4.0 * a0 * a2 + a1 * a2) * phi +
       16.0 * a0 * a2 * phi * phi;
   if (numMagSq <= 0 || denMagSq <= 0) return 0.0;
-  return 10.0 * (math.log(numMagSq / denMagSq) / math.ln10);
+  final result = 10.0 * (math.log(numMagSq / denMagSq) / math.ln10);
+  return result.isFinite ? result : 0.0;
 }
 
 ParsedEqProfile? _tryParseFreqGainPairs(
@@ -315,6 +318,38 @@ ParsedEqProfile? _tryParseFreqGainPairs(
     final g = double.tryParse(m.group(3)!);
     if (f != null && g != null && f > 0) {
       points.add((isK ? f * 1000.0 : f, g));
+    }
+  }
+  if (points.length < 3) {
+    // Also support plain two-column lines: "100 2.0\n200 -1.5\n400 1.0"
+    final lineRe = RegExp(r'^\s*(\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)\s*$');
+    final lines = text
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.length >= 3) {
+      final twoCol = <(double, double)>[];
+      var allMatch = true;
+      for (final line in lines) {
+        final m = lineRe.firstMatch(line);
+        if (m == null) {
+          allMatch = false;
+          break;
+        }
+        final f = double.tryParse(m.group(1)!);
+        final g = double.tryParse(m.group(2)!);
+        if (f == null || g == null || f < 20 || f > 24000) {
+          allMatch = false;
+          break;
+        }
+        twoCol.add((f, g));
+      }
+      if (allMatch) {
+        points
+          ..clear()
+          ..addAll(twoCol);
+      }
     }
   }
   if (points.length < 3) return null;
@@ -375,7 +410,9 @@ List<double> _interpolateLogFreq(
 }
 
 List<double> _resampleLinear(List<double> src, int targetLen) {
+  if (targetLen <= 0 || src.isEmpty) return const [];
   if (src.length == targetLen) return List<double>.from(src);
+  if (targetLen == 1) return [src[src.length ~/ 2]];
   if (src.length == 1) return List<double>.filled(targetLen, src.first);
   return [
     for (var i = 0; i < targetLen; i++)

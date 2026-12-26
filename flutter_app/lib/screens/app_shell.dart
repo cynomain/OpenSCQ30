@@ -51,7 +51,7 @@ class _OpenSCQ30AppState extends State<OpenSCQ30App> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.themeController, widget.appController]),
+      listenable: widget.themeController,
       builder: (context, _) {
         return DynamicColorBuilder(
           builder: (lightDynamic, darkDynamic) {
@@ -108,9 +108,12 @@ class _OpenSCQ30AppState extends State<OpenSCQ30App> {
                   ),
                 );
               },
-              home: _DeviceShell(
-                appController: widget.appController,
-                themeController: widget.themeController,
+              home: ListenableBuilder(
+                listenable: widget.appController,
+                builder: (context, _) => _DeviceShell(
+                  appController: widget.appController,
+                  themeController: widget.themeController,
+                ),
               ),
             );
           },
@@ -237,11 +240,7 @@ class _DeviceShell extends StatelessWidget {
             Expanded(
               child: appController.isLoading
                   ? const Center(child: M3EContainedLoadingIndicator())
-                  : OverviewScreen(
-                      controller: appController,
-                      onOpenDevices: () =>
-                          showDevicesSheet(context, appController),
-                    ),
+                  : OverviewScreen(controller: appController),
             ),
           ],
         ),

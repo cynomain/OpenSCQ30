@@ -181,6 +181,6 @@ class QuickPresetsSection extends StatelessWidget {
           ],
         );
       },
-    );
+    ).whenComplete(textController.dispose);
   }
 }

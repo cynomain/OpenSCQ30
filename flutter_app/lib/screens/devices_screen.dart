@@ -12,9 +12,9 @@ void showDevicesSheet(BuildContext context, AppController appController) {
     context: context,
     builder: (ctx) => ListenableBuilder(
       listenable: appController,
-      builder: (context, _) {
-        final cs = Theme.of(context).colorScheme;
-        final tt = Theme.of(context).textTheme;
+      builder: (sheetCtx, _) {
+        final cs = Theme.of(sheetCtx).colorScheme;
+        final tt = Theme.of(sheetCtx).textTheme;
         return SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -342,7 +342,7 @@ class _AppSettingsPage extends StatelessWidget {
                           icon: Icons.description_outlined,
                         ),
                         title: 'View Logs',
-                        subtitle: '${appController.combinedLogs.length} entries',
+                        subtitle: 'Inspect Dart & native FFI logs',
                         trailing: Icon(Icons.chevron_right_rounded,
                             color: cs.onSurfaceVariant),
                         onTap: () => showLogsSheet(context, appController),
@@ -548,6 +548,7 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
   final _searchController = TextEditingController();
   List<ConnectionDescriptor> _discovered = const [];
   bool _scanning = false;
+  int _scanGen = 0;
 
   @override
   void dispose() {
@@ -566,15 +567,18 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
   Future<void> _scan() async {
     final model = _selectedModel;
     if (model == null) return;
+    final gen = ++_scanGen;
     setState(() => _scanning = true);
     try {
       final results = await widget.appController.discoverDevices(
         model.model,
         isDemo: _isDemo,
       );
-      if (mounted) setState(() => _discovered = results);
+      if (mounted && gen == _scanGen) setState(() => _discovered = results);
+    } catch (_) {
+      if (mounted && gen == _scanGen) setState(() => _discovered = const []);
     } finally {
-      if (mounted) setState(() => _scanning = false);
+      if (mounted && gen == _scanGen) setState(() => _scanning = false);
     }
   }
 

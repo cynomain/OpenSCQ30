@@ -272,6 +272,54 @@ class AppSlider extends StatelessWidget {
   }
 }
 
+/// Buffers continuous slider drag edits locally and commits once on release.
+class AppDraftValue extends StatefulWidget {
+  const AppDraftValue({
+    super.key,
+    required this.value,
+    required this.onCommit,
+    required this.builder,
+  });
+
+  final double value;
+  final ValueChanged<double> onCommit;
+  final Widget Function(
+    BuildContext context,
+    double currentValue,
+    ValueChanged<double> onChanged,
+    ValueChanged<double> onChangeEnd,
+  ) builder;
+
+  @override
+  State<AppDraftValue> createState() => _AppDraftValueState();
+}
+
+class _AppDraftValueState extends State<AppDraftValue> {
+  double? _draft;
+
+  @override
+  void didUpdateWidget(covariant AppDraftValue oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value) {
+      _draft = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _draft ?? widget.value;
+    return widget.builder(
+      context,
+      current,
+      (v) => setState(() => _draft = v),
+      (v) {
+        setState(() => _draft = v);
+        widget.onCommit(v);
+      },
+    );
+  }
+}
+
 class AppChip extends StatelessWidget {
   const AppChip({
     super.key,

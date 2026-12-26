@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:m3e_core/m3e_core.dart';
 
 import '../data/eq_import_parser.dart';
@@ -23,12 +24,7 @@ class EqualizerScreen extends StatefulWidget {
 
 class _EqualizerScreenState extends State<EqualizerScreen> {
   List<int>? _draftBands;
-
-  @override
-  void didUpdateWidget(covariant EqualizerScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _draftBands = null;
-  }
+  List<int>? _lastBackendBands;
 
   @override
   Widget build(BuildContext context) {
@@ -71,6 +67,16 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
           style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
         ),
       );
+    }
+
+    if (eq is EqualizerSetting) {
+      if (!listEquals(_lastBackendBands, eq.values)) {
+        _lastBackendBands = List<int>.of(eq.values);
+        _draftBands = null;
+      }
+    } else {
+      _lastBackendBands = null;
+      _draftBands = null;
     }
 
     final bands = eq is EqualizerSetting
@@ -204,7 +210,7 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
             separatorBuilder: (_, _) => const SizedBox(width: 10),
             itemBuilder: (context, index) {
               final id = presetSetting.select.options[index];
-              final label = presetSetting.select.localizedOptions[index];
+              final label = presetSetting.select.labelAt(index);
               final curve = index < presetSetting.presets.length
                   ? presetSetting.presets[index]
                   : const <int>[];
@@ -327,7 +333,7 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
             children: [
               for (var i = 0; i < customSetting.select.options.length; i++)
                 AppChip(
-                  label: customSetting.select.localizedOptions[i],
+                  label: customSetting.select.labelAt(i),
                   selected:
                       customSetting.value == customSetting.select.options[i],
                   onPressed: () {
@@ -421,7 +427,7 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
           ],
         );
       },
-    );
+    ).whenComplete(textController.dispose);
   }
 
   void _showImportExportSheet(
@@ -631,7 +637,10 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      importController.dispose();
+      nameController.dispose();
+    });
   }
 }
 
@@ -738,7 +747,7 @@ class _SpatialAudioCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 5),
                         Text(
-                          mode!.select.localizedOptions[i],
+                          mode!.select.labelAt(i),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: tt.labelMedium?.copyWith(
@@ -767,7 +776,7 @@ class _SpatialAudioCard extends StatelessWidget {
                   for (var i = 0; i < musicMode!.select.options.length; i++)
                     (
                       value: musicMode!.select.options[i],
-                      label: musicMode!.select.localizedOptions[i],
+                      label: musicMode!.select.labelAt(i),
                       icon: null,
                     ),
                 ],
@@ -949,5 +958,12 @@ class EqCurvePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(EqCurvePainter old) =>
-      old.values != values || old.lineColor != lineColor;
+      !listEquals(old.values, values) ||
+      old.min != min ||
+      old.max != max ||
+      old.lineColor != lineColor ||
+      old.fillColor != fillColor ||
+      old.gridColor != gridColor ||
+      old.nodeFill != nodeFill ||
+      old.showNodes != showNodes;
 }

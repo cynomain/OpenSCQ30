@@ -150,45 +150,53 @@ class AmbientSoundCard extends StatelessWidget {
             ],
             if (isAnc && isManualAnc && manualAnc is RangeSetting) ...[
               const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                decoration: BoxDecoration(
-                  color: cs.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(16),
+              AppDraftValue(
+                value: manualAnc.value.toDouble(),
+                onCommit: (v) => controller.updateSetting(
+                  manualAncId,
+                  encodeSettingValue('i32', v.round()),
                 ),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          device.titleForSetting(manualAncId),
-                          style: tt.labelLarge?.copyWith(color: cs.onSurface),
-                        ),
-                        Text(
-                          '${manualAnc.value} / ${manualAnc.max}',
-                          style: tt.labelLarge?.copyWith(
-                            color: cs.primary,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                builder: (context, currentVal, onChanged, onChangeEnd) =>
+                    Container(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            device.titleForSetting(manualAncId),
+                            style: tt.labelLarge?.copyWith(color: cs.onSurface),
                           ),
-                        ),
-                      ],
-                    ),
-                    AppSlider(
-                      value: manualAnc.value.toDouble(),
-                      min: manualAnc.min.toDouble(),
-                      max: manualAnc.max.toDouble(),
-                      divisions: ((manualAnc.max - manualAnc.min) ~/
-                              (manualAnc.step == 0 ? 1 : manualAnc.step))
-                          .clamp(1, 50),
-                      label: '${manualAnc.value}',
-                      onChanged: (v) => controller.updateSetting(
-                        manualAncId,
-                        encodeSettingValue('i32', v.round()),
+                          Text(
+                            '${currentVal.round()} / ${manualAnc.max}',
+                            style: tt.labelLarge?.copyWith(
+                              color: cs.primary,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
+                      AppSlider(
+                        value: currentVal,
+                        min: manualAnc.min.toDouble(),
+                        max: manualAnc.max.toDouble(),
+                        divisions: ((manualAnc.max - manualAnc.min) ~/
+                                (manualAnc.step == 0 ? 1 : manualAnc.step))
+                            .clamp(1, 50),
+                        label: '${currentVal.round()}',
+                        onChanged: onChanged,
+                        onChangeEnd: onChangeEnd,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -225,11 +233,10 @@ class AmbientSoundCard extends StatelessWidget {
 
   /// Orders Ambient Sound options as: ANC | Normal | Transparency
   /// so Normal is always in the middle.
-  List<({String value, String label, IconData? icon})> _orderedAmbientOptions(
+  List<({String value, String label})> _orderedAmbientOptions(
     SelectSetting ambient,
   ) {
-    final items =
-        <({String value, String label, IconData icon, int rank})>[];
+    final items = <({String value, String label, int rank})>[];
     for (var i = 0; i < ambient.select.options.length; i++) {
       final id = ambient.select.options[i];
       final low = id.toLowerCase();
@@ -242,22 +249,14 @@ class AmbientSoundCard extends StatelessWidget {
                   : 3 + i;
       items.add((
         value: id,
-        label: _ambientLabel(id, ambient.select.localizedOptions[i]),
-        icon: _ambientIcon(id),
+        label: _ambientLabel(id, ambient.select.labelAt(i)),
         rank: rank,
       ));
     }
     items.sort((a, b) => a.rank.compareTo(b.rank));
     return [
-      for (final e in items) (value: e.value, label: e.label, icon: e.icon),
+      for (final e in items) (value: e.value, label: e.label),
     ];
-  }
-
-  IconData _ambientIcon(String id) {
-    final low = id.toLowerCase();
-    if (low.contains('noisecanceling')) return Icons.noise_control_off_rounded;
-    if (low.contains('transparency')) return Icons.hearing_rounded;
-    return Icons.person_rounded;
   }
 
   String _ambientLabel(String id, String localized) {
@@ -570,7 +569,7 @@ class _NestedAmbientDropdown extends StatelessWidget {
       onSelected: onSelected,
       items: [
         for (var i = 0; i < select.options.length; i++)
-          (value: select.options[i], label: select.localizedOptions[i]),
+          (value: select.options[i], label: select.labelAt(i)),
       ],
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),

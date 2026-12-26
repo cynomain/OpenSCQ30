@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -423,7 +425,6 @@ void main() {
       model: 'SoundcoreA3947',
       isDemo: true,
     );
-    await controller.connect('00:11:22:33:44:55');
     await Future<void>.delayed(Duration.zero);
 
     final mode =
@@ -431,6 +432,106 @@ void main() {
             .value
             .toLowerCase();
     expect(mode, contains('transparency'));
+
+    controller.dispose();
+  });
+
+  test('EQ importer handles malformed JSON types, GraphicEQ whitespace, 2-col pairs, Nyquist, and 1-band spec',
+      () {
+    const spec8 = EqualizerSpec(
+      bandHz: [100, 200, 400, 800, 1600, 3200, 6400, 12800],
+      fractionDigits: 1,
+      min: -60,
+      max: 60,
+    );
+    const spec1 = EqualizerSpec(
+      bandHz: [1000],
+      fractionDigits: 1,
+      min: -60,
+      max: 60,
+    );
+
+    // Non-string name and non-num preamp should not throw TypeError.
+    final badJson = parseEqualizerImport(
+      '{"name": 123, "preamp": "0.0", "bands": [{"frequency": 100, "gain": 2.0}]}',
+      spec8,
+    );
+    expect(badJson, hasLength(1));
+    expect(badJson.first.dbValues.first, closeTo(2.0, 0.1));
+
+    // GraphicEQ with header and space before colon should ignore header numbers.
+    final graphic = parseEqualizerImport(
+      '# AutoEQ v2\nGraphicEQ : 100 1.5; 1000 -1.5; 10000 0.5',
+      spec8,
+    );
+    expect(graphic, hasLength(1));
+    expect(graphic.first.dbValues.first, closeTo(1.5, 0.1));
+
+    // Two-column frequency/gain pairs without "Hz" should parse as Frequency Pairs.
+    final pairs = parseEqualizerImport(
+      '100 2.0\n400 -1.5\n3200 1.0',
+      spec8,
+    );
+    expect(pairs, hasLength(1));
+    expect(pairs.first.formatLabel, contains('Frequency Pairs'));
+    expect(pairs.first.dbValues[0], closeTo(2.0, 0.1));
+    expect(pairs.first.dbValues[2], closeTo(-1.5, 0.1));
+
+    // Parametric filter at/above Nyquist (24000 Hz) must stay finite and JSON-encodable.
+    final nyquist = parseEqualizerImport(
+      'Filter 1: ON PK Fc 24000 Hz Gain 5.0 dB Q 1.0',
+      spec8,
+    );
+    expect(nyquist, hasLength(1));
+    expect(nyquist.first.dbValues.every((v) => v.isFinite), isTrue);
+    expect(ParsedEqProfile.encodeOpenScq30Json(nyquist, spec8), isNotEmpty);
+
+    // 1-band EqualizerSpec resampling must not divide by zero.
+    final oneBand = parseEqualizerImport('1.0, 2.0, 3.0', spec1);
+    expect(oneBand, hasLength(1));
+    expect(oneBand.first.dbValues, equals([2.0]));
+  });
+
+  test('SelectOptions.labelAt falls back safely when localizedOptions is shorter',
+      () {
+    const opts = SelectOptions(
+      options: ['a', 'b'],
+      localizedOptions: ['Alpha'],
+    );
+    expect(opts.labelAt(0), 'Alpha');
+    expect(opts.labelAt(1), 'b');
+  });
+
+  test('disconnect during slow connect does not resurrect device', () async {
+    final repo = _SlowConnectRepo();
+    final controller = AppController(repository: repo);
+    await controller.initialize(autoConnect: false, enablePolling: false);
+
+    final connectFuture = controller.connect('00:11:22:33:44:55');
+    await controller.disconnect();
+    repo.completeConnect();
+    await connectFuture;
+
+    expect(controller.activeDevice, isNull);
+    expect(controller.isBusy, isFalse);
+    controller.dispose();
+  });
+
+  test('revision poll retries after transient deviceState failure', () async {
+    final repo = _FlakyPollRepo();
+    final controller = AppController(repository: repo);
+    await controller.initialize(autoConnect: false, enablePolling: true);
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+
+    repo.bumpRemoteRevision();
+    // Wait for first poll (throws) and second poll (succeeds).
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(repo.deviceStateCalls, greaterThanOrEqualTo(2));
+    expect(controller.activeDevice?.revision, repo.pollRevision());
 
     controller.dispose();
   });
@@ -449,5 +550,55 @@ class _OfflineRepo extends DemoFallbackRepository {
   @override
   Future<DeviceStateSnapshot> connect(String macAddress) async {
     throw StateError('RFCOMM socket connect failed: read ret: -1');
+  }
+}
+
+class _SlowConnectRepo extends DemoFallbackRepository {
+  final _gate = Completer<void>();
+
+  void completeConnect() {
+    if (!_gate.isCompleted) _gate.complete();
+  }
+
+  @override
+  Future<DeviceStateSnapshot> connect(String macAddress) async {
+    await _gate.future;
+    return super.connect(macAddress);
+  }
+}
+
+class _FlakyPollRepo extends DemoFallbackRepository {
+  int _extraRev = 0;
+  int deviceStateCalls = 0;
+  bool _failOnce = false;
+
+  void bumpRemoteRevision() {
+    _extraRev++;
+    _failOnce = true;
+  }
+
+  @override
+  int pollRevision() => super.pollRevision() + _extraRev;
+
+  @override
+  Future<DeviceStateSnapshot?> deviceState() async {
+    deviceStateCalls++;
+    if (_failOnce) {
+      _failOnce = false;
+      throw StateError('transient read error');
+    }
+    final base = await super.deviceState();
+    if (base == null) return null;
+    return DeviceStateSnapshot(
+      macAddress: base.macAddress,
+      model: base.model,
+      modelName: base.modelName,
+      isConnected: base.isConnected,
+      revision: pollRevision(),
+      categories: base.categories,
+      categoryTitles: base.categoryTitles,
+      settingTitles: base.settingTitles,
+      quickPresets: base.quickPresets,
+    );
   }
 }

@@ -291,38 +291,44 @@ class _CategorySettingsList extends StatelessWidget {
     final title = device.titleForSetting(settingId);
 
     return switch (setting) {
-      RangeSetting(:final min, :final max, :final step, :final value) => Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(title,
-                      style: tt.titleSmall?.copyWith(color: cs.onSurface)),
-                  Text(
-                    '$value',
-                    style: tt.labelLarge?.copyWith(
-                      color: cs.primary,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+      RangeSetting(:final min, :final max, :final step, :final value) =>
+        AppDraftValue(
+          value: value.toDouble(),
+          onCommit: (v) => controller.updateSetting(
+            settingId,
+            encodeSettingValue('i32', v.round()),
+          ),
+          builder: (context, currentVal, onChanged, onChangeEnd) => Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(title,
+                        style: tt.titleSmall?.copyWith(color: cs.onSurface)),
+                    Text(
+                      '${currentVal.round()}',
+                      style: tt.labelLarge?.copyWith(
+                        color: cs.primary,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              AppSlider(
-                value: value.toDouble(),
-                min: min.toDouble(),
-                max: max.toDouble(),
-                divisions:
-                    ((max - min) ~/ (step == 0 ? 1 : step)).clamp(1, 100),
-                onChanged: (v) => controller.updateSetting(
-                  settingId,
-                  encodeSettingValue('i32', v.round()),
+                  ],
                 ),
-              ),
-            ],
+                AppSlider(
+                  value: currentVal,
+                  min: min.toDouble(),
+                  max: max.toDouble(),
+                  divisions:
+                      ((max - min) ~/ (step == 0 ? 1 : step)).clamp(1, 100),
+                  onChanged: onChanged,
+                  onChangeEnd: onChangeEnd,
+                ),
+              ],
+            ),
           ),
         ),
       SelectSetting(:final select, :final value)
@@ -343,7 +349,7 @@ class _CategorySettingsList extends StatelessWidget {
                   for (var i = 0; i < select.options.length; i++)
                     (
                       value: select.options[i],
-                      label: select.localizedOptions[i],
+                      label: select.labelAt(i),
                       icon: null,
                     ),
                 ],
@@ -363,7 +369,7 @@ class _CategorySettingsList extends StatelessWidget {
           ),
           items: [
             for (var i = 0; i < select.options.length; i++)
-              (value: select.options[i], label: select.localizedOptions[i]),
+              (value: select.options[i], label: select.labelAt(i)),
           ],
           child: AppRow(
             title: title,
@@ -392,7 +398,7 @@ class _CategorySettingsList extends StatelessWidget {
           items: [
             const (value: '', label: 'None'),
             for (var i = 0; i < select.options.length; i++)
-              (value: select.options[i], label: select.localizedOptions[i]),
+              (value: select.options[i], label: select.labelAt(i)),
           ],
           child: AppRow(
             title: title,
@@ -411,38 +417,44 @@ class _CategorySettingsList extends StatelessWidget {
             ),
           ),
         ),
-      HueColorSetting(:final hue) => Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(title,
-                      style: tt.titleSmall?.copyWith(color: cs.onSurface)),
-                  Container(
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color:
-                          HSVColor.fromAHSV(1, hue % 360, 0.85, 0.95).toColor(),
-                      border: Border.all(color: cs.outlineVariant),
+      HueColorSetting(:final hue) => AppDraftValue(
+          value: hue.clamp(0, 360),
+          onCommit: (v) => controller.updateSetting(
+            settingId,
+            encodeSettingValue('f32', v),
+          ),
+          builder: (context, currentHue, onChanged, onChangeEnd) => Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(title,
+                        style: tt.titleSmall?.copyWith(color: cs.onSurface)),
+                    Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: HSVColor.fromAHSV(
+                                1, currentHue % 360, 0.85, 0.95)
+                            .toColor(),
+                        border: Border.all(color: cs.outlineVariant),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              AppSlider(
-                value: hue.clamp(0, 360),
-                min: 0,
-                max: 360,
-                onChanged: (v) => controller.updateSetting(
-                  settingId,
-                  encodeSettingValue('f32', v),
+                  ],
                 ),
-              ),
-            ],
+                AppSlider(
+                  value: currentHue.clamp(0, 360),
+                  min: 0,
+                  max: 360,
+                  onChanged: onChanged,
+                  onChangeEnd: onChangeEnd,
+                ),
+              ],
+            ),
           ),
         ),
       TimeOfDaySetting(:final minutesAfterMidnight) => AppRow(
@@ -522,7 +534,7 @@ class _CategorySettingsList extends StatelessWidget {
                 children: [
                   for (var i = 0; i < select.options.length; i++)
                     AppChip(
-                      label: select.localizedOptions[i],
+                      label: select.labelAt(i),
                       selected: values.contains(select.options[i]),
                       onPressed: () {
                         final next = List<String>.from(values);
@@ -612,7 +624,7 @@ class _CategorySettingsList extends StatelessWidget {
           ],
         );
       },
-    );
+    ).whenComplete(textController.dispose);
   }
 }
 
@@ -740,7 +752,7 @@ class _GestureRow extends StatelessWidget {
       items: [
         if (setting is OptionalSelectSetting) const (value: '', label: 'None'),
         for (var i = 0; i < select.options.length; i++)
-          (value: select.options[i], label: select.localizedOptions[i]),
+          (value: select.options[i], label: select.labelAt(i)),
       ],
       child: AppRow(
         leading: M3EContainer(

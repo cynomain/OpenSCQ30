@@ -55,9 +55,9 @@ bool FlutterWindow::OnCreate() {
         }
         const auto& method = call.method_name();
         if (method == "startDrag") {
+          result->Success();
           ReleaseCapture();
           SendMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
-          result->Success();
         } else if (method == "minimize") {
           ShowWindow(hwnd, SW_MINIMIZE);
           result->Success();
@@ -142,7 +142,7 @@ void FlutterWindow::ShowTrayFlyout() {
   if (!hwnd) return;
   SaveRegularBounds();
   in_tray_mode_ = true;
-  if (IsZoomed(hwnd)) {
+  if (IsZoomed(hwnd) || IsIconic(hwnd)) {
     ShowWindow(hwnd, SW_RESTORE);
   }
 
@@ -168,7 +168,6 @@ void FlutterWindow::ShowTrayFlyout() {
   const int y = work.bottom - h - margin;
 
   SetWindowPos(hwnd, HWND_TOP, x, y, w, h, SWP_SHOWWINDOW);
-  ShowWindow(hwnd, SW_RESTORE);
   SetForegroundWindow(hwnd);
 }
 
@@ -298,6 +297,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_SIZE:
       if (wparam == SIZE_MAXIMIZED) {
         in_tray_mode_ = false;
+        regular_was_maximized_ = true;
+      } else if (wparam == SIZE_RESTORED && !in_tray_mode_) {
+        regular_was_maximized_ = false;
       }
       if (window_channel_ &&
           (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED)) {

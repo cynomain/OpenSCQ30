@@ -36,6 +36,7 @@ abstract class OpenSCQ30Repository {
   Future<DeviceStateSnapshot> quickPresetAction(Map<String, dynamic> action);
   int pollRevision();
   List<String> getNativeLogs();
+  void dispose() {}
 }
 
 typedef _FreeStringNative = ffi.Void Function(ffi.Pointer<Utf8>);
@@ -205,6 +206,9 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
   StreamSubscription<Map<Object?, Object?>>? _androidRxSub;
   Timer? _androidTxTimer;
   bool _drainingOutbound = false;
+  bool _pumpRunning = false;
+  int _idlePumpTicks = 0;
+  int _connectGen = 0;
 
   @override
   bool get isNativeBackend => true;
@@ -337,88 +341,136 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
   }
 
   Future<DeviceStateSnapshot> _connectAndroidRfcomm(String macAddress) async {
+    final gen = ++_connectGen;
     await _stopAndroidPump();
     final granted = await AndroidRfcommChannel.ensurePermissions();
+    if (gen != _connectGen) {
+      throw StateError('Connection superseded by a newer request');
+    }
     if (!granted) {
       throw StateError('Bluetooth permission denied');
     }
 
-    _androidRxSub = AndroidRfcommChannel.inboundEvents.listen(
-      (event) {
-        try {
-          final type = event['type'] as String?;
-          if (type == 'data') {
-            final rawBytes = event['bytes'];
-            if (rawBytes is Uint8List) {
-              _callWithString(_rfcommPushInbound, jsonEncode(rawBytes.toList()));
-            } else if (rawBytes is List) {
-              _callWithString(_rfcommPushInbound, jsonEncode(rawBytes));
-            }
-          } else if (type == 'disconnected') {
-            _safeNotifyDisconnected();
-          }
-        } catch (e) {
-          AppLogger.warn('rfcomm', 'Inbound event error ignored: $e');
-        }
-      },
-      onError: (Object e) {
-        AppLogger.warn('rfcomm', 'Inbound stream error: $e');
-        _safeNotifyDisconnected();
-      },
-    );
-
-    _callWithString(_connectForeignStart, macAddress);
-    _startOutboundPump();
-
-    final deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (DateTime.now().isBefore(deadline)) {
-      await _drainOutboundOnce();
-      final poll = _unwrap(_connectForeignPoll()) as Map<String, dynamic>;
-      final status = poll['status'] as String;
-      if (status == 'needSocket') {
-        try {
-          final targetMac = poll['macAddress'] as String? ?? macAddress;
-          String uuid;
-          if (poll['needsDynamicUuid'] == true) {
-            final uuids = await AndroidRfcommChannel.getDeviceUuids(targetMac);
-            uuid = _callWithString(_rfcommSelectUuid, jsonEncode(uuids))
-                as String;
-          } else {
-            uuid = poll['constantUuid'] as String;
-          }
-          await AndroidRfcommChannel.openSocket(targetMac, uuid);
-          _unwrap(_rfcommSocketReady(true, ffi.nullptr));
-        } catch (e) {
-          final errPtr = e.toString().toNativeUtf8();
+    try {
+      _androidRxSub = AndroidRfcommChannel.inboundEvents.listen(
+        (event) {
           try {
-            _unwrap(_rfcommSocketReady(false, errPtr));
-          } finally {
-            malloc.free(errPtr);
+            final type = event['type'] as String?;
+            if (type == 'data') {
+              final rawBytes = event['bytes'];
+              if (rawBytes is Uint8List) {
+                _callWithString(_rfcommPushInbound, jsonEncode(rawBytes.toList()));
+              } else if (rawBytes is List) {
+                _callWithString(_rfcommPushInbound, jsonEncode(rawBytes));
+              }
+              _wakeOutboundPump();
+            } else if (type == 'disconnected') {
+              _safeNotifyDisconnected();
+            }
+          } catch (e) {
+            AppLogger.warn('rfcomm', 'Inbound event error ignored: $e');
           }
-        }
-      } else if (status == 'connected') {
-        final state = await deviceState();
-        if (state == null) {
-          throw StateError('Connected but device snapshot is null');
-        }
-        return state;
-      } else if (status == 'error') {
-        await _stopAndroidPump();
-        throw StateError(poll['error']?.toString() ?? 'RFCOMM connect failed');
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-    }
+        },
+        onError: (Object e) {
+          AppLogger.warn('rfcomm', 'Inbound stream error: $e');
+          _safeNotifyDisconnected();
+        },
+      );
 
-    await _stopAndroidPump();
-    throw StateError('Timed out connecting to $macAddress via Android RFCOMM');
+      _callWithString(_connectForeignStart, macAddress);
+      _startOutboundPump();
+
+      final deadline = DateTime.now().add(const Duration(seconds: 20));
+      while (DateTime.now().isBefore(deadline)) {
+        if (gen != _connectGen) {
+          throw StateError('Connection superseded by a newer request');
+        }
+        await _drainOutboundOnce();
+        if (gen != _connectGen) {
+          throw StateError('Connection superseded by a newer request');
+        }
+        final poll = _unwrap(_connectForeignPoll()) as Map<String, dynamic>;
+        final status = poll['status'] as String;
+        if (status == 'needSocket') {
+          try {
+            final targetMac = poll['macAddress'] as String? ?? macAddress;
+            String uuid;
+            if (poll['needsDynamicUuid'] == true) {
+              final uuids = await AndroidRfcommChannel.getDeviceUuids(targetMac);
+              if (gen != _connectGen) {
+                throw StateError('Connection superseded by a newer request');
+              }
+              uuid = _callWithString(_rfcommSelectUuid, jsonEncode(uuids))
+                  as String;
+            } else {
+              uuid = poll['constantUuid'] as String;
+            }
+            await AndroidRfcommChannel.openSocket(targetMac, uuid);
+            if (gen != _connectGen) {
+              throw StateError('Connection superseded by a newer request');
+            }
+            _unwrap(_rfcommSocketReady(true, ffi.nullptr));
+          } catch (e) {
+            if (gen != _connectGen) rethrow;
+            final errPtr = e.toString().toNativeUtf8();
+            try {
+              _unwrap(_rfcommSocketReady(false, errPtr));
+            } finally {
+              malloc.free(errPtr);
+            }
+          }
+        } else if (status == 'connected') {
+          final state = await deviceState();
+          if (state == null) {
+            throw StateError('Connected but device snapshot is null');
+          }
+          return state;
+        } else if (status == 'error') {
+          throw StateError(poll['error']?.toString() ?? 'RFCOMM connect failed');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+
+      throw StateError('Timed out connecting to $macAddress via Android RFCOMM');
+    } catch (_) {
+      if (gen == _connectGen) {
+        await _stopAndroidPump();
+      }
+      rethrow;
+    }
   }
 
   void _startOutboundPump() {
+    _pumpRunning = true;
+    _idlePumpTicks = 0;
+    _scheduleNextPumpTick();
+  }
+
+  void _wakeOutboundPump() {
+    if (!_pumpRunning) return;
+    _idlePumpTicks = 0;
+    unawaited(_drainOutboundOnce());
+    _scheduleNextPumpTick();
+  }
+
+  void _scheduleNextPumpTick() {
     _androidTxTimer?.cancel();
-    _androidTxTimer = Timer.periodic(
-      const Duration(milliseconds: 15),
-      (_) => _drainOutboundOnce(),
-    );
+    if (!_pumpRunning) return;
+    // Poll fast (15ms) during active traffic, then back off to 150ms when idle.
+    final delay = _idlePumpTicks < 20
+        ? const Duration(milliseconds: 15)
+        : const Duration(milliseconds: 150);
+    _androidTxTimer = Timer(delay, () async {
+      if (!_pumpRunning) return;
+      final sent = await _drainOutboundOnce();
+      if (!_pumpRunning) return;
+      if (sent) {
+        _idlePumpTicks = 0;
+      } else if (_idlePumpTicks < 20) {
+        _idlePumpTicks++;
+      }
+      _scheduleNextPumpTick();
+    });
   }
 
   void _safeNotifyDisconnected() {
@@ -429,12 +481,14 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
     }
   }
 
-  Future<void> _drainOutboundOnce() async {
-    if (_drainingOutbound || !_rfcommHasOutbound()) return;
+  Future<bool> _drainOutboundOnce() async {
+    if (_drainingOutbound || !_rfcommHasOutbound()) return false;
     _drainingOutbound = true;
+    var hadTraffic = false;
     try {
       final res = _unwrap(_rfcommDrainOutbound()) as Map<String, dynamic>;
       final packets = (res['packets'] as List<dynamic>? ?? const []);
+      hadTraffic = packets.isNotEmpty;
       for (final pkt in packets) {
         final bytes = Uint8List.fromList((pkt as List<dynamic>).cast<int>());
         try {
@@ -443,7 +497,7 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
           AppLogger.warn('rfcomm', 'Write failed (device likely disconnected): $e');
           _safeNotifyDisconnected();
           await _stopAndroidPump();
-          return;
+          return hadTraffic;
         }
       }
       if (res['closeRequested'] == true) {
@@ -454,9 +508,11 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
     } finally {
       _drainingOutbound = false;
     }
+    return hadTraffic;
   }
 
   Future<void> _stopAndroidPump() async {
+    _pumpRunning = false;
     _androidTxTimer?.cancel();
     _androidTxTimer = null;
     await _androidRxSub?.cancel();
@@ -466,6 +522,7 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
 
   @override
   Future<void> disconnect() async {
+    _connectGen++;
     await _stopAndroidPump();
     _unwrap(_disconnect());
   }
@@ -484,19 +541,28 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
     final payload = jsonEncode([
       for (final e in entries) {'settingId': e.settingId, 'value': e.value},
     ]);
-    final data = await _callWithStringAsync('openscq30_set_settings', payload)
-        as Map<String, dynamic>;
+    final future = _callWithStringAsync('openscq30_set_settings', payload);
+    _wakeOutboundPump();
+    final data = await future as Map<String, dynamic>;
     return DeviceStateSnapshot.fromJson(data);
   }
 
   @override
   Future<DeviceStateSnapshot> quickPresetAction(
       Map<String, dynamic> action) async {
-    final data = await _callWithStringAsync(
+    final future = _callWithStringAsync(
       'openscq30_quick_preset_action',
       jsonEncode(action),
-    ) as Map<String, dynamic>;
+    );
+    _wakeOutboundPump();
+    final data = await future as Map<String, dynamic>;
     return DeviceStateSnapshot.fromJson(data);
+  }
+
+  @override
+  void dispose() {
+    _connectGen++;
+    unawaited(_stopAndroidPump());
   }
 
   @override

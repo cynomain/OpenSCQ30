@@ -267,7 +267,9 @@ impl Drop for ForeignRfcommConnection {
 #[async_trait]
 impl RfcommConnection for ForeignRfcommConnection {
     async fn write(&self, data: &[u8]) -> connection::Result<()> {
-        if self.state.is_disconnected() {
+        if self.state.generation.load(Ordering::SeqCst) != self.generation
+            || self.state.is_disconnected()
+        {
             return Err(connection::Error::Other {
                 source: "RFCOMM connection disconnected".into(),
                 location: Location::caller(),
@@ -279,11 +281,13 @@ impl RfcommConnection for ForeignRfcommConnection {
 
     fn read_channel(&self) -> mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = mpsc::channel(100);
+        // Lock inbound_tx before early_inbound to match push_inbound's lock order.
+        let mut inbound_guard = lock_unpoisoned(&self.state.inbound_tx);
         let mut early = lock_unpoisoned(&self.state.early_inbound);
         while let Some(pkt) = early.pop_front() {
             let _ = tx.try_send(pkt);
         }
-        *lock_unpoisoned(&self.state.inbound_tx) = Some(tx);
+        *inbound_guard = Some(tx);
         rx
     }
 

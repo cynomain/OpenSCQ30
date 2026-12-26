@@ -23,7 +23,10 @@ class AppController extends ChangeNotifier {
   bool _isReconnecting = false;
   bool _userDisconnected = false;
   bool _disposed = false;
+  bool _pollInFlight = false;
   bool _liveNotificationEnabled = false;
+  bool _liveNotificationModified = false;
+  int _connGen = 0;
   int _reconnectGen = 0;
   String? _pendingAmbientMode;
   String? _errorMessage;
@@ -33,6 +36,12 @@ class AppController extends ChangeNotifier {
   Timer? _pollTimer;
   StreamSubscription<Map<Object?, Object?>>? _androidEventsSub;
   int _lastRevision = 0;
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
 
   bool get isLoading => _isLoading;
   bool get isBusy => _isBusy;
@@ -57,22 +66,24 @@ class AppController extends ChangeNotifier {
   }) async {
     _isLoading = true;
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
     try {
       unawaited(_loadPreferences());
       _listenAndroidSystemActions();
       final dbPath = _repo.isNativeBackend ? await _resolveDbPath() : ':memory:';
       AppLogger.info('app', 'Initializing repository (native=${_repo.isNativeBackend}, db=$dbPath)');
       await _repo.init(dbPath);
+      if (_disposed) return;
       _models = await _repo.deviceModels();
       _pairedDevices = await _repo.pairedDevices();
+      if (_disposed) return;
       AppLogger.info('app', 'Loaded ${_models.length} models, ${_pairedDevices.length} paired devices');
 
       if (_pairedDevices.isNotEmpty && autoConnect) {
         await connect(_pairedDevices.first.macAddress, silent: true);
       }
 
-      if (enablePolling) {
+      if (enablePolling && !_disposed) {
         _startRevisionPolling();
       }
     } catch (e, st) {
@@ -80,7 +91,7 @@ class AppController extends ChangeNotifier {
       _errorMessage = e.toString();
     } finally {
       _isLoading = false;
-      notifyListeners();
+      _safeNotify();
     }
   }
 
@@ -97,29 +108,40 @@ class AppController extends ChangeNotifier {
   void _startRevisionPolling() {
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
-      if (_disposed || _activeDevice == null || _isBusy || _isReconnecting) {
+      if (_disposed ||
+          _pollInFlight ||
+          _activeDevice == null ||
+          _isBusy ||
+          _isReconnecting) {
         return;
       }
       final rev = _repo.pollRevision();
       if (rev != _lastRevision) {
-        _lastRevision = rev;
+        final polledMac = _activeDevice!.macAddress;
+        final connGen = _connGen;
+        _pollInFlight = true;
         try {
           final latest = await _repo.deviceState();
-          if (_disposed) return;
+          if (_disposed || _userDisconnected || connGen != _connGen) return;
           if (latest == null) {
-            if (!_userDisconnected && _activeDevice != null) {
-              _markDisconnectedAndReconnect(_activeDevice!.macAddress);
+            _lastRevision = rev;
+            if (_activeDevice?.macAddress == polledMac) {
+              _markDisconnectedAndReconnect(polledMac);
             }
             return;
           }
+          if (_activeDevice?.macAddress != latest.macAddress) return;
+          _lastRevision = rev;
           _activeDevice = latest;
           _syncAndroidNotification();
-          notifyListeners();
+          _safeNotify();
           if (!latest.isConnected && !_userDisconnected) {
             _scheduleAutoReconnect(latest.macAddress);
           }
         } catch (e, st) {
           AppLogger.error('app', 'Revision poll refresh failed', e, st);
+        } finally {
+          _pollInFlight = false;
         }
       }
     });
@@ -154,7 +176,7 @@ class AppController extends ChangeNotifier {
     final gen = ++_reconnectGen;
     _isReconnecting = true;
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
     AppLogger.info(
       'app',
       'Connection dropped for $macAddress; starting auto-reconnect (codec switch / RFCOMM drop)',
@@ -184,7 +206,7 @@ class AppController extends ChangeNotifier {
         _errorMessage = null;
         AppLogger.info('app', 'Auto-reconnected to ${snapshot.modelName}');
         _syncAndroidNotification();
-        notifyListeners();
+        _safeNotify();
         _flushPendingAmbientMode();
         return;
       } catch (e) {
@@ -197,49 +219,60 @@ class AppController extends ChangeNotifier {
 
     if (!_disposed && gen == _reconnectGen) {
       _isReconnecting = false;
-      notifyListeners();
+      _safeNotify();
     }
   }
 
   Future<void> connect(String macAddress, {bool silent = false}) async {
+    final gen = ++_connGen;
     _cancelReconnect();
     _userDisconnected = false;
     _isBusy = true;
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
     AppLogger.info('app', 'Connecting to $macAddress');
     try {
-      _activeDevice = await _repo.connect(macAddress);
-      _lastRevision = _activeDevice?.revision ?? _repo.pollRevision();
-      AppLogger.info('app', 'Connected to ${_activeDevice?.modelName} ($macAddress)');
+      final snapshot = await _repo.connect(macAddress);
+      if (_disposed || gen != _connGen) return;
+      _activeDevice = snapshot;
+      _lastRevision = snapshot.revision;
+      AppLogger.info('app', 'Connected to ${snapshot.modelName} ($macAddress)');
       _syncAndroidNotification();
       _flushPendingAmbientMode();
     } catch (e, st) {
+      if (_disposed || gen != _connGen) return;
       AppLogger.error('app', 'Connect to $macAddress failed', e, st);
       if (!silent) {
         _errorMessage =
             'Device unavailable. Make sure it is powered on and connected via Bluetooth.';
       }
     } finally {
-      _isBusy = false;
-      if (!_disposed) notifyListeners();
+      if (gen == _connGen) {
+        _isBusy = false;
+        _safeNotify();
+      }
     }
   }
 
   Future<void> disconnect() async {
+    final gen = ++_connGen;
     _userDisconnected = true;
     _cancelReconnect();
     _isBusy = true;
-    notifyListeners();
+    _safeNotify();
     try {
       await _repo.disconnect();
+      if (_disposed || gen != _connGen) return;
       _activeDevice = null;
       _syncAndroidNotification();
     } catch (e) {
+      if (_disposed || gen != _connGen) return;
       _errorMessage = e.toString();
     } finally {
-      _isBusy = false;
-      if (!_disposed) notifyListeners();
+      if (gen == _connGen) {
+        _isBusy = false;
+        _safeNotify();
+      }
     }
   }
 
@@ -249,10 +282,11 @@ class AppController extends ChangeNotifier {
   }) async {
     if (!isDemo && AndroidRfcommChannel.isSupported) {
       final granted = await AndroidRfcommChannel.ensurePermissions();
+      if (_disposed) return const [];
       if (!granted) {
         _errorMessage =
             'Bluetooth permission is required to list paired devices.';
-        notifyListeners();
+        _safeNotify();
         return const [];
       }
       return AndroidRfcommChannel.listBondedDevices();
@@ -265,42 +299,54 @@ class AppController extends ChangeNotifier {
     required String model,
     required bool isDemo,
   }) async {
+    final gen = ++_connGen;
     _cancelReconnect();
     _userDisconnected = false;
     _isBusy = true;
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
     try {
       await _repo.pair(
         PairedDevice(macAddress: macAddress, model: model, isDemo: isDemo),
       );
+      if (_disposed || gen != _connGen) return;
       _pairedDevices = await _repo.pairedDevices();
-      _activeDevice = await _repo.connect(macAddress);
-      _lastRevision = _activeDevice?.revision ?? _repo.pollRevision();
+      if (_disposed || gen != _connGen) return;
+      final snapshot = await _repo.connect(macAddress);
+      if (_disposed || gen != _connGen) return;
+      _activeDevice = snapshot;
+      _lastRevision = snapshot.revision;
       _syncAndroidNotification();
+      _flushPendingAmbientMode();
     } catch (e) {
+      if (_disposed || gen != _connGen) return;
       _errorMessage = 'Pairing failed: $e';
     } finally {
-      _isBusy = false;
-      if (!_disposed) notifyListeners();
+      if (gen == _connGen) {
+        _isBusy = false;
+        _safeNotify();
+      }
     }
   }
 
   Future<void> unpair(String macAddress) async {
     try {
       if (_activeDevice?.macAddress == macAddress) {
+        _connGen++;
         _userDisconnected = true;
         _cancelReconnect();
         await _repo.disconnect();
+        if (_disposed) return;
         _activeDevice = null;
         _syncAndroidNotification();
       }
       await _repo.unpair(macAddress);
+      if (_disposed) return;
       _pairedDevices = await _repo.pairedDevices();
-      notifyListeners();
+      _safeNotify();
     } catch (e) {
       _errorMessage = e.toString();
-      notifyListeners();
+      _safeNotify();
     }
   }
 
@@ -317,23 +363,34 @@ class AppController extends ChangeNotifier {
       _scheduleAutoReconnect(current.macAddress);
       return;
     }
+    final connGen = _connGen;
     try {
-      _activeDevice = await _repo.setSettings(entries);
-      _lastRevision = _activeDevice?.revision ?? _repo.pollRevision();
+      final next = await _repo.setSettings(entries);
+      if (_disposed ||
+          _userDisconnected ||
+          connGen != _connGen ||
+          _activeDevice?.macAddress != current.macAddress) {
+        return;
+      }
+      if (next.revision < (_activeDevice?.revision ?? 0)) return;
+      _activeDevice = next;
+      _lastRevision = next.revision;
       _errorMessage = null;
       _syncAndroidNotification();
-      notifyListeners();
-      if (_activeDevice != null && !_activeDevice!.isConnected) {
-        _scheduleAutoReconnect(_activeDevice!.macAddress);
+      _safeNotify();
+      if (!next.isConnected && !_userDisconnected) {
+        _scheduleAutoReconnect(next.macAddress);
       }
     } catch (e) {
+      if (_disposed || _userDisconnected || connGen != _connGen) return;
       AppLogger.warn('app', 'setSettings error (checking connection): $e');
       final latest = await _safeDeviceState();
+      if (_disposed || _userDisconnected || connGen != _connGen) return;
       if (latest == null || !latest.isConnected || _looksLikeDisconnect(e)) {
         _markDisconnectedAndReconnect(current.macAddress);
       } else {
         _errorMessage = 'Failed to apply setting: $e';
-        notifyListeners();
+        _safeNotify();
       }
     }
   }
@@ -385,14 +442,18 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _runQuickPreset(Map<String, dynamic> payload) async {
+    final connGen = _connGen;
     try {
-      _activeDevice = await _repo.quickPresetAction(payload);
-      _lastRevision = _activeDevice?.revision ?? _repo.pollRevision();
+      final next = await _repo.quickPresetAction(payload);
+      if (_disposed || _userDisconnected || connGen != _connGen) return;
+      _activeDevice = next;
+      _lastRevision = next.revision;
       _syncAndroidNotification();
-      notifyListeners();
+      _safeNotify();
     } catch (e) {
+      if (_disposed) return;
       _errorMessage = e.toString();
-      notifyListeners();
+      _safeNotify();
     }
   }
 
@@ -400,21 +461,27 @@ class AppController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getBool(_kLiveNotification);
-      if (saved != null && saved != _liveNotificationEnabled && !_disposed) {
+      if (saved != null &&
+          !_liveNotificationModified &&
+          saved != _liveNotificationEnabled &&
+          !_disposed) {
         _liveNotificationEnabled = saved;
-        notifyListeners();
+        _safeNotify();
         _syncAndroidNotification();
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('app', 'Failed to load preferences: $e');
+    }
   }
 
   void setLiveNotificationEnabled(bool enabled) {
+    _liveNotificationModified = true;
     if (_liveNotificationEnabled == enabled) return;
     _liveNotificationEnabled = enabled;
     if (enabled) {
       unawaited(AndroidRfcommChannel.ensureLiveNotificationReady());
     }
-    notifyListeners();
+    _safeNotify();
     _syncAndroidNotification();
     unawaited(_saveLiveNotification(enabled));
   }
@@ -423,7 +490,9 @@ class AppController extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_kLiveNotification, enabled);
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('app', 'Failed to save live notification preference: $e');
+    }
   }
 
   void _listenAndroidSystemActions() {
@@ -518,15 +587,17 @@ class AppController extends ChangeNotifier {
 
   void clearError() {
     _errorMessage = null;
-    notifyListeners();
+    _safeNotify();
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _connGen++;
     _cancelReconnect();
     _pollTimer?.cancel();
     _androidEventsSub?.cancel();
+    _repo.dispose();
     super.dispose();
   }
 }

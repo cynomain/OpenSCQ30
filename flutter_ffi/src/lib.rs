@@ -708,6 +708,7 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
 
         let rfcomm_state = state().foreign_rfcomm.clone();
         rfcomm_state.reset_for_connect();
+        let connect_gen = rfcomm_state.generation.load(Ordering::SeqCst);
         let backends = ForeignConnectionBackends {
             state: rfcomm_state.clone(),
         };
@@ -715,6 +716,13 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
         state().runtime.spawn(async move {
             match session.connect_with_backends(&backends, mac).await {
                 Ok(device) => {
+                    if rfcomm_state.generation.load(Ordering::SeqCst) != connect_gen {
+                        record_log(
+                            "WARN",
+                            &format!("ignoring stale foreign RFCOMM connect success for {mac_str}"),
+                        );
+                        return;
+                    }
                     record_log("INFO", &format!("foreign RFCOMM connected for {mac_str}"));
                     let rev = state().revision.clone();
                     let mut change_rx = device.watch_for_changes();
@@ -749,6 +757,13 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
                         .unwrap_or_else(|e| e.into_inner()) = "connected".to_owned();
                 }
                 Err(err) => {
+                    if rfcomm_state.generation.load(Ordering::SeqCst) != connect_gen {
+                        record_log(
+                            "INFO",
+                            &format!("ignoring stale foreign RFCOMM connect error for {mac_str}"),
+                        );
+                        return;
+                    }
                     let detail = format!("{err:?}");
                     record_log(
                         "ERROR",

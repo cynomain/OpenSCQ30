@@ -19,7 +19,7 @@ android {
         applicationId = "com.cynomain.opensc"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = maxOf(flutter.minSdkVersion, 24)
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -32,19 +32,28 @@ android {
     signingConfigs {
         val ksPath = System.getenv("KEYSTORE_PATH")
         if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+            val ksPass = System.getenv("KEYSTORE_PASSWORD")
+            val kAlias = System.getenv("KEY_ALIAS")
+            val kPass = System.getenv("KEY_PASSWORD")
+            if (ksPass.isNullOrBlank() || kAlias.isNullOrBlank() || kPass.isNullOrBlank()) {
+                throw GradleException("KEYSTORE_PATH is set but KEYSTORE_PASSWORD, KEY_ALIAS, or KEY_PASSWORD is missing")
+            }
             create("release") {
                 storeFile = file(ksPath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = kPass
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning == null && System.getenv("REQUIRE_RELEASE_SIGNING") == "true") {
+                throw GradleException("REQUIRE_RELEASE_SIGNING=true but release keystore is not configured")
+            }
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
         }
     }
 }

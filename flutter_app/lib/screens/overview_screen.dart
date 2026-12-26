@@ -17,11 +17,9 @@ class OverviewScreen extends StatefulWidget {
   const OverviewScreen({
     super.key,
     required this.controller,
-    required this.onOpenDevices,
   });
 
   final AppController controller;
-  final VoidCallback onOpenDevices;
 
   @override
   State<OverviewScreen> createState() => _OverviewScreenState();
@@ -92,7 +90,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
 
     final hasEq = device.setting('volumeAdjustments') is EqualizerSetting ||
         device.setting('spatialAudio') != null ||
-        device.setting('spatialAudioMode') != null;
+        device.setting('spatialAudioMode') != null ||
+        device.setting('spatialAudioMusicMode') != null;
     final hasControls =
         (device.categories['buttonConfiguration'] ?? const {}).isNotEmpty;
     final hasMoreSettings =

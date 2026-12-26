@@ -30,6 +30,7 @@ if [[ ! -d "$TOOLCHAIN" ]]; then
 fi
 
 echo "Using Android NDK: $NDK_DIR"
+rm -rf "$ROOT_DIR/flutter_app/android/app/src/main/jniLibs"
 FLUTTER_PLATFORMS=()
 
 for abi in $ABIS; do

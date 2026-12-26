@@ -17,9 +17,12 @@ class OpenScTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val state = OpenScSystemBridge.loadState(this)
-        if (state.connected) {
+        if (state.connected && OpenScSystemBridge.onAmbientAction != null) {
             OpenScSystemBridge.dispatchAmbientAction(this, "cycle")
         } else {
+            if (state.connected) {
+                OpenScSystemBridge.pendingAmbientAction = "cycle"
+            }
             val launch = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or

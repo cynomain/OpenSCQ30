@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../models/openscq30_models.dart';
+import '../state/app_logger.dart';
 
 /// Platform channel bridge for Android Bluetooth Classic RFCOMM sockets and
 /// persistent device status notification (handled by MainActivity.kt).
@@ -23,9 +24,11 @@ class AndroidRfcommChannel {
     if (!isSupported) return true;
     try {
       return await _method.invokeMethod<bool>('ensurePermissions') ?? false;
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      AppLogger.warn('rfcomm', 'ensurePermissions failed: $e');
       return false;
-    } on MissingPluginException {
+    } on MissingPluginException catch (e) {
+      AppLogger.warn('rfcomm', 'ensurePermissions plugin missing: $e');
       return false;
     }
   }
@@ -39,9 +42,11 @@ class AndroidRfcommChannel {
           .map((e) => ConnectionDescriptor.fromJson(
               Map<String, dynamic>.from(e as Map)))
           .toList();
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      AppLogger.warn('rfcomm', 'listBondedDevices failed: $e');
       return const [];
-    } on MissingPluginException {
+    } on MissingPluginException catch (e) {
+      AppLogger.warn('rfcomm', 'listBondedDevices plugin missing: $e');
       return const [];
     }
   }
@@ -54,9 +59,11 @@ class AndroidRfcommChannel {
         {'macAddress': macAddress},
       );
       return raw?.cast<String>() ?? const [];
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      AppLogger.warn('rfcomm', 'getDeviceUuids($macAddress) failed: $e');
       return const [];
-    } on MissingPluginException {
+    } on MissingPluginException catch (e) {
+      AppLogger.warn('rfcomm', 'getDeviceUuids plugin missing: $e');
       return const [];
     }
   }
@@ -76,7 +83,9 @@ class AndroidRfcommChannel {
     if (!isSupported) return;
     try {
       await _method.invokeMethod<bool>('closeSocket');
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('rfcomm', 'closeSocket failed: $e');
+    }
   }
 
   static Future<void> syncSystemSurfaces({
@@ -95,13 +104,17 @@ class AndroidRfcommChannel {
         'ambientMode': ambientMode,
         'liveNotification': liveNotification,
       });
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('rfcomm', 'syncSystemSurfaces failed: $e');
+    }
   }
 
   static Future<void> ensureLiveNotificationReady() async {
     if (!isSupported) return;
     try {
       await _method.invokeMethod<bool>('ensureLiveNotificationReady');
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.warn('rfcomm', 'ensureLiveNotificationReady failed: $e');
+    }
   }
 }

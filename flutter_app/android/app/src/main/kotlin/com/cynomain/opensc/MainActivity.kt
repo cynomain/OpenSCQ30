@@ -24,23 +24,31 @@ class MainActivity : FlutterActivity() {
         private const val METHOD_CHANNEL = "com.cynomain.opensc/bluetooth"
         private const val EVENT_CHANNEL = "com.cynomain.opensc/bluetooth_rx"
         private const val REQ_BT_PERMISSIONS = 3001
+        private const val REQ_NOTIFICATION_PERMISSION = 3002
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newCachedThreadPool()
+    private val socketExecutor = Executors.newSingleThreadExecutor()
+    private val readExecutor = Executors.newCachedThreadPool()
 
-    private var pendingPermissionResult: MethodChannel.Result? = null
+    private val pendingPermissionResults = mutableListOf<MethodChannel.Result>()
     private var eventSink: EventChannel.EventSink? = null
     @Volatile private var activeSocket: BluetoothSocket? = null
+    private val ambientActionCallback: (String) -> Unit = { mode ->
+        mainHandler.post {
+            val sink = eventSink
+            if (sink != null) {
+                sink.success(mapOf("type" to "setAmbientMode", "mode" to mode))
+            } else {
+                OpenScSystemBridge.pendingAmbientAction = mode
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         OpenScSystemBridge.createNotificationChannel(this)
-        OpenScSystemBridge.onAmbientAction = { mode ->
-            mainHandler.post {
-                eventSink?.success(mapOf("type" to "setAmbientMode", "mode" to mode))
-            }
-        }
+        OpenScSystemBridge.onAmbientAction = ambientActionCallback
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -112,10 +120,14 @@ class MainActivity : FlutterActivity() {
             ActivityCompat.requestPermissions(
                 this,
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                REQ_BT_PERMISSIONS + 1,
+                REQ_NOTIFICATION_PERMISSION,
             )
             return
         }
+        maybeOpenPromotedNotificationSettings()
+    }
+
+    private fun maybeOpenPromotedNotificationSettings() {
         if (Build.VERSION.SDK_INT >= 36) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
             if (nm != null && !nm.canPostPromotedNotifications()) {
@@ -145,8 +157,11 @@ class MainActivity : FlutterActivity() {
             result.success(true)
             return
         }
-        pendingPermissionResult = result
-        ActivityCompat.requestPermissions(this, needed.toTypedArray(), REQ_BT_PERMISSIONS)
+        val shouldRequest = pendingPermissionResults.isEmpty()
+        pendingPermissionResults.add(result)
+        if (shouldRequest) {
+            ActivityCompat.requestPermissions(this, needed.toTypedArray(), REQ_BT_PERMISSIONS)
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -162,8 +177,21 @@ class MainActivity : FlutterActivity() {
                     this,
                     Manifest.permission.BLUETOOTH_CONNECT,
                 ) == PackageManager.PERMISSION_GRANTED
-            pendingPermissionResult?.success(btGranted)
-            pendingPermissionResult = null
+            val queued = pendingPermissionResults.toList()
+            pendingPermissionResults.clear()
+            for (cb in queued) {
+                cb.success(btGranted)
+            }
+        } else if (requestCode == REQ_NOTIFICATION_PERMISSION) {
+            val notifGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            if (notifGranted) {
+                OpenScSystemBridge.syncAllSurfaces(this, OpenScSystemBridge.loadState(this))
+                maybeOpenPromotedNotificationSettings()
+            }
         }
     }
 
@@ -209,22 +237,32 @@ class MainActivity : FlutterActivity() {
             result.error("PERMISSION_DENIED", "BLUETOOTH_CONNECT permission not granted", null)
             return
         }
+        if (socketExecutor.isShutdown || readExecutor.isShutdown) {
+            result.error("SHUTDOWN", "Activity is shutting down", null)
+            return
+        }
 
-        ioExecutor.execute {
+        socketExecutor.execute {
             closeActiveSocket()
+            var localSocket: BluetoothSocket? = null
             try {
                 val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
                     ?: throw IOException("Bluetooth adapter unavailable")
                 val device = adapter.bondedDevices.find { it.address.equals(mac, ignoreCase = true) }
                     ?: throw IOException("Device $mac not found in bonded devices")
                 val socket = device.createRfcommSocketToServiceRecord(UUID.fromString(uuidStr))
+                localSocket = socket
                 socket.connect()
                 activeSocket = socket
-
-                mainHandler.post { result.success(true) }
                 startReadLoop(socket)
+                mainHandler.post { result.success(true) }
             } catch (ex: Exception) {
-                closeActiveSocket()
+                if (activeSocket === localSocket) {
+                    activeSocket = null
+                }
+                try {
+                    localSocket?.close()
+                } catch (_: IOException) {}
                 mainHandler.post {
                     result.error("CONNECT_FAILED", ex.message ?: "RFCOMM connect failed", null)
                 }
@@ -233,7 +271,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun startReadLoop(socket: BluetoothSocket) {
-        ioExecutor.execute {
+        readExecutor.execute {
             val buffer = ByteArray(1024)
             try {
                 val input = socket.inputStream
@@ -269,25 +307,41 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handleWritePacket(data: ByteArray?, result: MethodChannel.Result) {
-        val socket = activeSocket
-        if (socket == null || data == null) {
+        if (data == null) {
             result.error("NOT_CONNECTED", "RFCOMM socket is not open", null)
             return
         }
-        ioExecutor.execute {
+        if (socketExecutor.isShutdown) {
+            result.error("SHUTDOWN", "Activity is shutting down", null)
+            return
+        }
+        socketExecutor.execute {
+            val socket = activeSocket
+            if (socket == null) {
+                mainHandler.post {
+                    result.error("NOT_CONNECTED", "RFCOMM socket is not open", null)
+                }
+                return@execute
+            }
             try {
                 socket.outputStream.write(data)
                 mainHandler.post { result.success(true) }
             } catch (ex: IOException) {
-                closeActiveSocket()
+                val wasActive = activeSocket === socket
+                if (wasActive) {
+                    closeActiveSocket()
+                }
                 mainHandler.post {
-                    eventSink?.success(mapOf("type" to "disconnected"))
+                    if (wasActive) {
+                        eventSink?.success(mapOf("type" to "disconnected"))
+                    }
                     result.error("WRITE_FAILED", ex.message ?: "Write failed", null)
                 }
             }
         }
     }
 
+    @Synchronized
     private fun closeActiveSocket() {
         val s = activeSocket
         activeSocket = null
@@ -304,10 +358,21 @@ class MainActivity : FlutterActivity() {
             ) == PackageManager.PERMISSION_GRANTED
 
     override fun onDestroy() {
-        OpenScSystemBridge.onAmbientAction = null
+        if (OpenScSystemBridge.onAmbientAction === ambientActionCallback) {
+            OpenScSystemBridge.onAmbientAction = null
+        }
+        val queued = pendingPermissionResults.toList()
+        pendingPermissionResults.clear()
+        for (cb in queued) {
+            cb.success(false)
+        }
         closeActiveSocket()
-        OpenScSystemBridge.clearStatusNotification(this)
-        ioExecutor.shutdownNow()
+        OpenScSystemBridge.syncAllSurfaces(
+            this,
+            OpenScSystemBridge.loadState(this).copy(connected = false),
+        )
+        socketExecutor.shutdownNow()
+        readExecutor.shutdownNow()
         super.onDestroy()
     }
 }

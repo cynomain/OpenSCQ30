@@ -75,6 +75,9 @@ class SelectOptions {
     }
     return option;
   }
+
+  String labelAt(int index) =>
+      index < localizedOptions.length ? localizedOptions[index] : options[index];
 }
 
 class EqualizerSpec {
@@ -363,14 +366,6 @@ class DeviceStateSnapshot {
 
   String titleForCategory(String categoryId) =>
       categoryTitles[categoryId] ?? _humanizeCamel(categoryId);
-
-  Map<String, SettingModel> get allSettings {
-    final flat = <String, SettingModel>{};
-    for (final cat in categories.values) {
-      flat.addAll(cat);
-    }
-    return flat;
-  }
 
   factory DeviceStateSnapshot.fromJson(Map<String, dynamic> json) {
     final rawCats = json['categories'] as Map<String, dynamic>? ?? const {};
