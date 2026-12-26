@@ -408,6 +408,32 @@ void main() {
 
     controller.dispose();
   });
+
+  test('ambient mode action received before connect applies once connected',
+      () async {
+    final controller = AppController(repository: DemoFallbackRepository());
+    await controller.initialize(enablePolling: false);
+
+    // Simulate cold-start widget/tile tap arriving before device connects.
+    await controller.setAmbientModeByKind('transparency');
+    expect(controller.activeDevice, isNull);
+
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+    await controller.connect('00:11:22:33:44:55');
+    await Future<void>.delayed(Duration.zero);
+
+    final mode =
+        (controller.activeDevice!.setting('ambientSoundMode') as SelectSetting)
+            .value
+            .toLowerCase();
+    expect(mode, contains('transparency'));
+
+    controller.dispose();
+  });
 }
 
 class _OfflineRepo extends DemoFallbackRepository {

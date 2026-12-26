@@ -7,12 +7,14 @@ import '../models/openscq30_models.dart';
 /// Platform channel bridge for Android Bluetooth Classic RFCOMM sockets and
 /// persistent device status notification (handled by MainActivity.kt).
 class AndroidRfcommChannel {
-  static const _method = MethodChannel('com.oppzippy.openscq30/bluetooth');
-  static const _events = EventChannel('com.oppzippy.openscq30/bluetooth_rx');
+  static const _method = MethodChannel('com.cynomain.opensc/bluetooth');
+  static const _events = EventChannel('com.cynomain.opensc/bluetooth_rx');
 
   static bool get isSupported => Platform.isAndroid;
 
-  static Stream<Map<Object?, Object?>> get inboundEvents => _events
+  // Cache one broadcast stream so AppController and FfiOpenSCQ30Repository share
+  // a single native EventChannel sink instead of overwriting each other.
+  static final Stream<Map<Object?, Object?>> inboundEvents = _events
       .receiveBroadcastStream()
       .where((e) => e is Map)
       .cast<Map<Object?, Object?>>();

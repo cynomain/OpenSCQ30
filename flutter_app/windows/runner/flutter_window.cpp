@@ -291,7 +291,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       SaveRegularBounds();
       break;
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
     case WM_SIZE:
       if (wparam == SIZE_MAXIMIZED) {

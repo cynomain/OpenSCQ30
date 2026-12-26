@@ -21,8 +21,8 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
-        private const val METHOD_CHANNEL = "com.oppzippy.openscq30/bluetooth"
-        private const val EVENT_CHANNEL = "com.oppzippy.openscq30/bluetooth_rx"
+        private const val METHOD_CHANNEL = "com.cynomain.opensc/bluetooth"
+        private const val EVENT_CHANNEL = "com.cynomain.opensc/bluetooth_rx"
         private const val REQ_BT_PERMISSIONS = 3001
     }
 

@@ -92,9 +92,9 @@ BEGIN
             VALUE "CompanyName", "cynomain" "\0"
             VALUE "FileDescription", "OpenSC" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "openscq30_flutter" "\0"
+            VALUE "InternalName", "OpenSC" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 cynomain. Based on OpenSCQ30 by Oppzippy." "\0"
-            VALUE "OriginalFilename", "openscq30_flutter.exe" "\0"
+            VALUE "OriginalFilename", "OpenSC.exe" "\0"
             VALUE "ProductName", "OpenSC" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END

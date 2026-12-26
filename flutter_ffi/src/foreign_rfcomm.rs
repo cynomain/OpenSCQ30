@@ -157,6 +157,11 @@ impl ForeignRfcommState {
         Ok(())
     }
 
+    pub fn has_outbound(&self) -> bool {
+        !lock_unpoisoned(&self.outbound_queue).is_empty()
+            || *lock_unpoisoned(&self.close_requested)
+    }
+
     pub fn drain_outbound(&self) -> (Vec<Vec<u8>>, bool) {
         let packets = lock_unpoisoned(&self.outbound_queue).drain(..).collect();
         let mut close_req = lock_unpoisoned(&self.close_requested);
@@ -315,5 +320,35 @@ mod tests {
 
         assert!(!state.is_disconnected());
         assert_eq!(state.drain_outbound().1, false);
+    }
+
+    #[test]
+    fn early_inbound_buffers_until_read_channel_and_disconnect_clears() {
+        let state = Arc::new(ForeignRfcommState::default());
+        state.reset_for_connect();
+        assert!(!state.has_outbound());
+
+        // Packets arriving before read_channel() is attached are buffered.
+        state.push_inbound(vec![1, 2, 3]).unwrap();
+        let (status_tx, _) = watch::channel(ConnectionStatus::Connected);
+        *lock_unpoisoned(&state.status_tx) = Some(status_tx);
+
+        let conn = ForeignRfcommConnection {
+            state: state.clone(),
+            generation: state.generation.load(Ordering::SeqCst),
+        };
+        let mut rx = conn.read_channel();
+        assert_eq!(rx.try_recv().unwrap(), vec![1, 2, 3]);
+
+        // Live packets deliver directly and disconnect closes the channel.
+        state.push_inbound(vec![4, 5]).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), vec![4, 5]);
+
+        state.notify_disconnected();
+        assert!(state.is_disconnected());
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
     }
 }

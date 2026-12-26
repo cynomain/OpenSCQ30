@@ -25,6 +25,7 @@ class AppController extends ChangeNotifier {
   bool _disposed = false;
   bool _liveNotificationEnabled = false;
   int _reconnectGen = 0;
+  String? _pendingAmbientMode;
   String? _errorMessage;
   List<DeviceModelInfo> _models = const [];
   List<PairedDevice> _pairedDevices = const [];
@@ -184,6 +185,7 @@ class AppController extends ChangeNotifier {
         AppLogger.info('app', 'Auto-reconnected to ${snapshot.modelName}');
         _syncAndroidNotification();
         notifyListeners();
+        _flushPendingAmbientMode();
         return;
       } catch (e) {
         AppLogger.warn(
@@ -211,6 +213,7 @@ class AppController extends ChangeNotifier {
       _lastRevision = _activeDevice?.revision ?? _repo.pollRevision();
       AppLogger.info('app', 'Connected to ${_activeDevice?.modelName} ($macAddress)');
       _syncAndroidNotification();
+      _flushPendingAmbientMode();
     } catch (e, st) {
       AppLogger.error('app', 'Connect to $macAddress failed', e, st);
       if (!silent) {
@@ -432,11 +435,21 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  void _flushPendingAmbientMode() {
+    final pending = _pendingAmbientMode;
+    if (pending == null) return;
+    _pendingAmbientMode = null;
+    unawaited(setAmbientModeByKind(pending));
+  }
+
   /// Switches the active device's ambient sound mode by normalized kind
   /// (`'anc'`, `'normal'`, `'transparency'`, or `'cycle'`).
   Future<void> setAmbientModeByKind(String kind) async {
     final device = _activeDevice;
-    if (device == null) return;
+    if (device == null || !device.isConnected) {
+      _pendingAmbientMode = kind;
+      return;
+    }
     final ambient = device.setting('ambientSoundMode');
     if (ambient is! SelectSetting || ambient.select.options.isEmpty) return;
 

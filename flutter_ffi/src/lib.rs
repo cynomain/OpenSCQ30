@@ -590,22 +590,30 @@ pub unsafe extern "C" fn openscq30_set_settings(entries_json: *const c_char) -> 
             .map(|e| (e.setting_id, e.value))
             .collect();
 
-        let active_guard = state().active_device.read().map_err(|e| e.to_string())?;
-        let active = active_guard
-            .as_ref()
-            .ok_or_else(|| "no active device connected".to_owned())?;
+        let device = {
+            let active_guard = state().active_device.read().map_err(|e| e.to_string())?;
+            active_guard
+                .as_ref()
+                .ok_or_else(|| "no active device connected".to_owned())?
+                .device
+                .clone()
+        };
 
         with_session(|session, rt| {
             rt.block_on(async {
                 tokio::time::timeout(
                     Duration::from_secs(6),
-                    active.device.set_setting_values(pairs),
+                    device.set_setting_values(pairs),
                 )
                 .await
                 .map_err(|_| "timed out waiting for device response".to_owned())?
                 .map_err(|e| format_error_chain(&e))
             })?;
             state().revision.fetch_add(1, Ordering::Relaxed);
+            let active_guard = state().active_device.read().map_err(|e| e.to_string())?;
+            let active = active_guard
+                .as_ref()
+                .ok_or_else(|| "no active device connected".to_owned())?;
             build_device_snapshot(active, session, rt)
         })
     })
@@ -618,10 +626,14 @@ pub unsafe extern "C" fn openscq30_quick_preset_action(action_json: *const c_cha
         record_log("INFO", &format!("openscq30_quick_preset_action: {raw}"));
         let req: QuickPresetRequest = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
 
-        let active_guard = state().active_device.read().map_err(|e| e.to_string())?;
-        let active = active_guard
-            .as_ref()
-            .ok_or_else(|| "no active device connected".to_owned())?;
+        let device = {
+            let active_guard = state().active_device.read().map_err(|e| e.to_string())?;
+            active_guard
+                .as_ref()
+                .ok_or_else(|| "no active device connected".to_owned())?
+                .device
+                .clone()
+        };
 
         with_session(|session, rt| {
             let handler = session.quick_preset_handler();
@@ -629,15 +641,15 @@ pub unsafe extern "C" fn openscq30_quick_preset_action(action_json: *const c_cha
                 tokio::time::timeout(Duration::from_secs(6), async {
                     match req {
                         QuickPresetRequest::Save { name } => handler
-                            .save(active.device.as_ref(), name)
+                            .save(device.as_ref(), name)
                             .await
                             .map_err(|e| e.to_string()),
                         QuickPresetRequest::Activate { name } => handler
-                            .activate(active.device.as_ref(), name)
+                            .activate(device.as_ref(), name)
                             .await
                             .map_err(|e| e.to_string()),
                         QuickPresetRequest::Delete { name } => handler
-                            .delete(active.device.as_ref(), name)
+                            .delete(device.as_ref(), name)
                             .await
                             .map_err(|e| e.to_string()),
                         QuickPresetRequest::ToggleField {
@@ -645,7 +657,7 @@ pub unsafe extern "C" fn openscq30_quick_preset_action(action_json: *const c_cha
                             setting_id,
                             is_enabled,
                         } => handler
-                            .toggle_field(active.device.as_ref(), name, setting_id, is_enabled)
+                            .toggle_field(device.as_ref(), name, setting_id, is_enabled)
                             .await
                             .map_err(|e| e.to_string()),
                     }
@@ -654,6 +666,10 @@ pub unsafe extern "C" fn openscq30_quick_preset_action(action_json: *const c_cha
                 .map_err(|_| "timed out waiting for device response".to_owned())?
             })?;
             state().revision.fetch_add(1, Ordering::Relaxed);
+            let active_guard = state().active_device.read().map_err(|e| e.to_string())?;
+            let active = active_guard
+                .as_ref()
+                .ok_or_else(|| "no active device connected".to_owned())?;
             build_device_snapshot(active, session, rt)
         })
     })
@@ -818,6 +834,11 @@ pub unsafe extern "C" fn openscq30_rfcomm_push_inbound(bytes_json: *const c_char
         state().foreign_rfcomm.push_inbound(bytes)?;
         Ok(true)
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn openscq30_rfcomm_has_outbound() -> bool {
+    state().foreign_rfcomm.has_outbound()
 }
 
 #[unsafe(no_mangle)]

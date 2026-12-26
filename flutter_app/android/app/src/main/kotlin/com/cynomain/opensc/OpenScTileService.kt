@@ -55,7 +55,7 @@ class OpenScTileService : TileService() {
             tile.subtitle = subtitle
         }
         tile.state = when {
-            !state.connected -> Tile.STATE_UNAVAILABLE
+            !state.connected -> Tile.STATE_INACTIVE
             state.ambientMode == "normal" -> Tile.STATE_INACTIVE
             else -> Tile.STATE_ACTIVE
         }
