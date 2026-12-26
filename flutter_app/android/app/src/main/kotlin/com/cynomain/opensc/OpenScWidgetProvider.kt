@@ -187,9 +187,9 @@ class OpenScWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_header, openAppPi)
 
             val buttons = listOf(
-                arrayOf(R.id.btn_anc, "anc", 201, R.drawable.widget_seg_start),
-                arrayOf(R.id.btn_normal, "normal", 202, R.drawable.widget_seg_mid),
-                arrayOf(R.id.btn_transparency, "transparency", 203, R.drawable.widget_seg_end),
+                arrayOf<Any>(R.id.btn_anc, "anc", 201, R.drawable.widget_seg_start),
+                arrayOf<Any>(R.id.btn_normal, "normal", 202, R.drawable.widget_seg_mid),
+                arrayOf<Any>(R.id.btn_transparency, "transparency", 203, R.drawable.widget_seg_end),
             )
             for (entry in buttons) {
                 val viewId = entry[0] as Int
