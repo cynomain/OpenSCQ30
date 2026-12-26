@@ -7,23 +7,23 @@
     <!-- Android 13+ Material You monochrome themed icon -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M37,55.5A17,17 0 0,1 71,55.5"
+        android:pathData="M36,55.2A18,18 0 0,1 72,55.2"
         android:strokeWidth="4.6"
         android:strokeColor="#FF000000"
         android:strokeLineCap="round" />
     <path
         android:fillColor="#FF000000"
-        android:pathData="M35.8,53.8A3.2,3.2 0 0,1 39,57V64A3.2,3.2 0 0,1 35.8,67.2A3.2,3.2 0 0,1 32.6,64V57A3.2,3.2 0 0,1 35.8,53.8Z" />
+        android:pathData="M36.5,53.2A3.6,3.6 0 0,1 40.1,56.8V66.4A3.6,3.6 0 0,1 36.5,70A3.6,3.6 0 0,1 32.9,66.4V56.8A3.6,3.6 0 0,1 36.5,53.2Z" />
     <path
         android:fillColor="#FF000000"
-        android:pathData="M72.2,53.8A3.2,3.2 0 0,1 75.4,57V64A3.2,3.2 0 0,1 72.2,67.2A3.2,3.2 0 0,1 69,64V57A3.2,3.2 0 0,1 72.2,53.8Z" />
+        android:pathData="M71.5,53.2A3.6,3.6 0 0,1 75.1,56.8V66.4A3.6,3.6 0 0,1 71.5,70A3.6,3.6 0 0,1 67.9,66.4V56.8A3.6,3.6 0 0,1 71.5,53.2Z" />
     <path
         android:fillColor="#FF000000"
-        android:pathData="M49.2,55.4A1.6,1.6 0 0,1 50.8,57V62A1.6,1.6 0 0,1 49.2,63.6A1.6,1.6 0 0,1 47.6,62V57A1.6,1.6 0 0,1 49.2,55.4Z" />
+        android:pathData="M48.2,57.4A1.8,1.8 0 0,1 50,59.2V64A1.8,1.8 0 0,1 48.2,65.8A1.8,1.8 0 0,1 46.4,64V59.2A1.8,1.8 0 0,1 48.2,57.4Z" />
     <path
         android:fillColor="#FF000000"
-        android:pathData="M54,52.8A1.6,1.6 0 0,1 55.6,54.4V64.6A1.6,1.6 0 0,1 54,66.2A1.6,1.6 0 0,1 52.4,64.6V54.4A1.6,1.6 0 0,1 54,52.8Z" />
+        android:pathData="M54,54.6A1.8,1.8 0 0,1 55.8,56.4V66.8A1.8,1.8 0 0,1 54,68.6A1.8,1.8 0 0,1 52.2,66.8V56.4A1.8,1.8 0 0,1 54,54.6Z" />
     <path
         android:fillColor="#FF000000"
-        android:pathData="M58.8,54.6A1.6,1.6 0 0,1 60.4,56.2V62.8A1.6,1.6 0 0,1 58.8,64.4A1.6,1.6 0 0,1 57.2,62.8V56.2A1.6,1.6 0 0,1 58.8,54.6Z" />
+        android:pathData="M59.8,56.4A1.8,1.8 0 0,1 61.6,58.2V65A1.8,1.8 0 0,1 59.8,66.8A1.8,1.8 0 0,1 58,65V58.2A1.8,1.8 0 0,1 59.8,56.4Z" />
 </vector>

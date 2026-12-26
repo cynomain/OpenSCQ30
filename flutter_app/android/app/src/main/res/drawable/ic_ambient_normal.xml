@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Clean Material person silhouette for Normal mode -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,12A3.8,3.8 0 1,0 12,4.4A3.8,3.8 0 1,0 12,12ZM12,14C8.8,14 5.5,15.6 5.5,18.2V19.2C5.5,19.8 6,20.2 6.6,20.2H17.4C18,20.2 18.5,19.8 18.5,19.2V18.2C18.5,15.6 15.2,14 12,14Z" />
+</vector>

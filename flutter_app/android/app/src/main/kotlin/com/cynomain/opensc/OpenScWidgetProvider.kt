@@ -100,22 +100,42 @@ class OpenScWidgetProvider : AppWidgetProvider() {
             else -> "On"
         }
 
+        private data class SegmentBtn(
+            val containerId: Int,
+            val iconId: Int,
+            val labelId: Int,
+            val mode: String,
+            val reqCode: Int,
+            val inactiveBg: Int,
+        )
+
         private fun activeTextColor(context: Context): Int =
             androidx.core.content.ContextCompat.getColor(context, R.color.widget_on_primary)
 
         private fun inactiveTextColor(context: Context): Int =
             androidx.core.content.ContextCompat.getColor(context, R.color.widget_on_surface)
 
+        private fun inactiveIconColor(context: Context): Int =
+            androidx.core.content.ContextCompat.getColor(context, R.color.widget_on_surface_variant)
+
         private fun build1x1Views(context: Context, state: OpenScSurfaceState): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.opensc_widget_1x1)
             val highlighted = state.connected && state.ambientMode != "normal"
             val fg = if (highlighted) activeTextColor(context) else inactiveTextColor(context)
+            val iconRes = when {
+                !state.connected -> R.drawable.ic_qs_opensc
+                state.ambientMode == "anc" -> R.drawable.ic_ambient_anc
+                state.ambientMode == "normal" -> R.drawable.ic_ambient_normal
+                state.ambientMode == "transparency" -> R.drawable.ic_ambient_transparency
+                else -> R.drawable.ic_qs_opensc
+            }
 
             views.setInt(
                 R.id.widget_1x1_root,
                 "setBackgroundResource",
                 if (highlighted) R.drawable.widget_btn_active else R.drawable.widget_bg,
             )
+            views.setImageViewResource(R.id.widget_1x1_icon, iconRes)
             views.setTextViewText(R.id.widget_1x1_label, modeShortLabel(state))
             views.setTextColor(R.id.widget_1x1_label, fg)
             views.setInt(R.id.widget_1x1_icon, "setColorFilter", fg)
@@ -174,7 +194,7 @@ class OpenScWidgetProvider : AppWidgetProvider() {
             val openAppPi = openAppPendingIntent(context)
             views.setTextViewText(
                 R.id.widget_title,
-                if (state.connected) state.deviceName else "OpenSC",
+                if (state.connected) state.deviceName else "Ambient Sound",
             )
             views.setTextViewText(
                 R.id.widget_subtitle,
@@ -187,29 +207,54 @@ class OpenScWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_header, openAppPi)
 
             val buttons = listOf(
-                arrayOf<Any>(R.id.btn_anc, "anc", 201, R.drawable.widget_seg_start),
-                arrayOf<Any>(R.id.btn_normal, "normal", 202, R.drawable.widget_seg_mid),
-                arrayOf<Any>(R.id.btn_transparency, "transparency", 203, R.drawable.widget_seg_end),
+                SegmentBtn(
+                    R.id.btn_anc,
+                    R.id.icon_anc,
+                    R.id.label_anc,
+                    "anc",
+                    201,
+                    R.drawable.widget_seg_start,
+                ),
+                SegmentBtn(
+                    R.id.btn_normal,
+                    R.id.icon_normal,
+                    R.id.label_normal,
+                    "normal",
+                    202,
+                    R.drawable.widget_seg_mid,
+                ),
+                SegmentBtn(
+                    R.id.btn_transparency,
+                    R.id.icon_transparency,
+                    R.id.label_transparency,
+                    "transparency",
+                    203,
+                    R.drawable.widget_seg_end,
+                ),
             )
-            for (entry in buttons) {
-                val viewId = entry[0] as Int
-                val mode = entry[1] as String
-                val reqCode = entry[2] as Int
-                val inactiveBg = entry[3] as Int
-                val active = state.connected && state.ambientMode == mode
+            val activeFg = activeTextColor(context)
+            val inactiveLabelFg = inactiveTextColor(context)
+            val inactiveIconFg = inactiveIconColor(context)
+            for (btn in buttons) {
+                val active = state.connected && state.ambientMode == btn.mode
                 views.setInt(
-                    viewId,
+                    btn.containerId,
                     "setBackgroundResource",
-                    if (active) R.drawable.widget_btn_active else inactiveBg,
+                    if (active) R.drawable.widget_btn_active else btn.inactiveBg,
+                )
+                views.setInt(
+                    btn.iconId,
+                    "setColorFilter",
+                    if (active) activeFg else inactiveIconFg,
                 )
                 views.setTextColor(
-                    viewId,
-                    if (active) activeTextColor(context) else inactiveTextColor(context),
+                    btn.labelId,
+                    if (active) activeFg else inactiveLabelFg,
                 )
                 views.setOnClickPendingIntent(
-                    viewId,
+                    btn.containerId,
                     if (state.connected) {
-                        OpenScSystemBridge.ambientActionPendingIntent(context, mode, reqCode)
+                        OpenScSystemBridge.ambientActionPendingIntent(context, btn.mode, btn.reqCode)
                     } else {
                         openAppPi
                     },
