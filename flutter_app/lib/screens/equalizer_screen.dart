@@ -1,15 +1,21 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Icons;
+import 'package:m3e_core/m3e_core.dart';
 
+import '../data/eq_import_parser.dart';
 import '../models/openscq30_models.dart';
 import '../state/app_controller.dart';
 import '../theme/ui_kit.dart';
 
 class EqualizerScreen extends StatefulWidget {
-  const EqualizerScreen({super.key, required this.controller});
+  const EqualizerScreen({
+    super.key,
+    required this.controller,
+    this.embedded = false,
+  });
 
   final AppController controller;
+  final bool embedded;
 
   @override
   State<EqualizerScreen> createState() => _EqualizerScreenState();
@@ -26,13 +32,23 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
+    if (widget.embedded) return _buildContent(context);
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) => _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     final device = widget.controller.activeDevice;
     if (device == null) {
+      if (widget.embedded) return const SizedBox.shrink();
       return Center(
         child: Text(
           'Connect a device to tune its Equalizer.',
-          style: TextStyle(color: p.onSurfaceVariant),
+          style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
         ),
       );
     }
@@ -40,23 +56,41 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
     final eq = device.setting('volumeAdjustments');
     final presetSetting = device.setting('presetEqualizerProfile');
     final customSetting = device.setting('customEqualizerProfile');
+    final spatialToggle = device.setting('spatialAudio');
+    final spatialMode = device.setting('spatialAudioMode');
+    final spatialMusicMode = device.setting('spatialAudioMusicMode');
+    final hasSpatial = spatialToggle != null ||
+        spatialMode != null ||
+        spatialMusicMode != null;
 
-    if (eq is! EqualizerSetting) {
+    if (eq is! EqualizerSetting && !hasSpatial) {
+      if (widget.embedded) return const SizedBox.shrink();
       return Center(
         child: Text(
-          '${device.modelName} does not expose an equalizer.',
-          style: TextStyle(color: p.onSurfaceVariant),
+          '${device.modelName} does not expose sound effects.',
+          style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
         ),
       );
     }
 
-    final bands = _draftBands != null && _draftBands!.length == eq.values.length
-        ? _draftBands!
-        : eq.values;
+    final bands = eq is EqualizerSetting
+        ? (_draftBands != null && _draftBands!.length == eq.values.length
+            ? _draftBands!
+            : eq.values)
+        : const <int>[];
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-      children: [
+    final sections = <Widget>[
+      if (hasSpatial) ...[
+        _SpatialAudioCard(
+          toggle: spatialToggle is ToggleSetting ? spatialToggle : null,
+          mode: spatialMode is SelectSetting ? spatialMode : null,
+          musicMode:
+              spatialMusicMode is SelectSetting ? spatialMusicMode : null,
+          controller: widget.controller,
+        ),
+        if (eq is EqualizerSetting) const SizedBox(height: 14),
+      ],
+      if (eq is EqualizerSetting)
         AppCard(
           padding: const EdgeInsets.all(18),
           child: Column(
@@ -64,18 +98,17 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.graphic_eq_rounded, size: 20, color: p.primary),
-                  const SizedBox(width: 8),
+                  const AppIconBadge(icon: Icons.graphic_eq_rounded),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           'Frequency Response',
-                          style: TextStyle(
-                            fontSize: 16,
+                          style: tt.titleMedium?.copyWith(
+                            color: cs.onSurface,
                             fontWeight: FontWeight.w700,
-                            color: p.onSurface,
                           ),
                         ),
                         Text(
@@ -84,10 +117,8 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                               ? presetSetting.select
                                   .labelFor(presetSetting.value!)
                               : 'Custom Curve',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: p.onSurfaceVariant,
-                          ),
+                          style: tt.bodySmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -110,23 +141,23 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
               ),
               const SizedBox(height: 16),
               SizedBox(
-                height: 150,
+                height: 140,
                 width: double.infinity,
                 child: CustomPaint(
-                  painter: _EqCurvePainter(
+                  painter: EqCurvePainter(
                     values: bands,
                     min: eq.spec.min,
                     max: eq.spec.max,
-                    lineColor: p.primary,
-                    fillColor: p.primary.withValues(alpha: 0.16),
-                    gridColor: p.outlineVariant.withValues(alpha: 0.35),
-                    nodeFill: p.surface,
+                    lineColor: cs.primary,
+                    fillColor: cs.primary.withValues(alpha: 0.16),
+                    gridColor: cs.outlineVariant.withValues(alpha: 0.35),
+                    nodeFill: cs.surface,
                   ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               SizedBox(
-                height: 184,
+                height: 196,
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -163,151 +194,179 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
             ],
           ),
         ),
-        if (presetSetting is PresetEqSelectSetting) ...[
-          const AppSectionHeader(
-            title: 'Soundcore Presets',
-            subtitle: 'Tap a signature to apply its frequency curve',
-          ),
-          SizedBox(
-            height: 108,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: presetSetting.select.options.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 10),
-              itemBuilder: (context, index) {
-                final id = presetSetting.select.options[index];
-                final label = presetSetting.select.localizedOptions[index];
-                final curve = index < presetSetting.presets.length
-                    ? presetSetting.presets[index]
-                    : const <int>[];
-                final isSelected = presetSetting.value == id;
-                return SizedBox(
+      if (presetSetting is PresetEqSelectSetting) ...[
+        const AppSectionHeader(title: 'SOUNDCORE PRESETS'),
+        SizedBox(
+          height: 108,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: presetSetting.select.options.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (context, index) {
+              final id = presetSetting.select.options[index];
+              final label = presetSetting.select.localizedOptions[index];
+              final curve = index < presetSetting.presets.length
+                  ? presetSetting.presets[index]
+                  : const <int>[];
+              final isSelected = presetSetting.value == id;
+              return AppSpringBounce(
+                triggerKey: isSelected,
+                pressScale: 0.94,
+                child: SizedBox(
                   width: 132,
-                  child: AppCard(
-                    accent: isSelected,
-                    padding: const EdgeInsets.all(12),
-                    onTap: () {
-                      setState(() => _draftBands = null);
-                      widget.controller.updateSetting(
-                        'presetEqualizerProfile',
-                        encodeSettingValue('optionalString', id),
-                      );
-                    },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: CustomPaint(
-                            size: Size.infinite,
-                            painter: _EqCurvePainter(
-                              values: curve.isEmpty
-                                  ? const [0, 0, 0, 0]
-                                  : curve,
-                              min: presetSetting.spec.min,
-                              max: presetSetting.spec.max,
-                              lineColor: isSelected
-                                  ? p.onPrimaryContainer
-                                  : p.primary,
-                              fillColor: (isSelected
-                                      ? p.onPrimaryContainer
-                                      : p.primary)
-                                  .withValues(alpha: 0.14),
-                              gridColor: p.outlineVariant.withValues(alpha: 0.2),
-                              nodeFill: p.surface,
-                              showNodes: false,
-                            ),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? cs.primaryContainer
+                          : cs.surfaceContainer,
+                      borderRadius: BorderRadius.circular(isSelected ? 28 : 18),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () {
+                          setState(() => _draftBands = null);
+                          widget.controller.updateSetting(
+                            'presetEqualizerProfile',
+                            encodeSettingValue('optionalString', id),
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: CustomPaint(
+                                  size: Size.infinite,
+                                  painter: EqCurvePainter(
+                                    values: curve.isEmpty
+                                        ? const [0, 0, 0, 0]
+                                        : curve,
+                                    min: presetSetting.spec.min,
+                                    max: presetSetting.spec.max,
+                                    lineColor: isSelected
+                                        ? cs.onPrimaryContainer
+                                        : cs.primary,
+                                    fillColor: (isSelected
+                                            ? cs.onPrimaryContainer
+                                            : cs.primary)
+                                        .withValues(alpha: 0.16),
+                                    gridColor: (isSelected
+                                            ? cs.onPrimaryContainer
+                                            : cs.outlineVariant)
+                                        .withValues(alpha: 0.2),
+                                    nodeFill: cs.surface,
+                                    showNodes: false,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tt.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: isSelected
+                                      ? cs.onPrimaryContainer
+                                      : cs.onSurface,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight:
-                                isSelected ? FontWeight.w800 : FontWeight.w600,
-                            color: isSelected
-                                ? p.onPrimaryContainer
-                                : p.onSurface,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                );
-              },
-            ),
-          ),
-        ],
-        if (customSetting is ModifiableSelectSetting) ...[
-          AppSectionHeader(
-            title: 'Custom Profiles',
-            subtitle: 'Save your tuned curve or share via JSON/CSV',
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (device.setting('exportCustomEqualizerProfilesOutput') !=
-                        null ||
-                    device.setting('importCustomEqualizerProfiles') != null) ...[
-                  AppButton(
-                    label: 'Import/Export',
-                    icon: Icons.import_export_rounded,
-                    primary: false,
-                    onPressed: () => _showImportExportSheet(context, device),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                AppButton(
-                  label: 'Save',
-                  icon: Icons.add_rounded,
-                  primary: false,
-                  onPressed: () => _showSaveCustomProfileSheet(context),
                 ),
-              ],
-            ),
+              );
+            },
           ),
-          if (customSetting.select.options.isEmpty)
-            AppCard(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                'No custom profiles saved yet. Adjust the bands above and tap Save.',
-                style: TextStyle(fontSize: 13, color: p.onSurfaceVariant),
-              ),
-            )
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < customSetting.select.options.length; i++)
-                  AppChip(
-                    label: customSetting.select.localizedOptions[i],
-                    selected:
-                        customSetting.value == customSetting.select.options[i],
-                    onPressed: () {
-                      setState(() => _draftBands = null);
-                      widget.controller.updateSetting(
-                        'customEqualizerProfile',
-                        encodeSettingValue(
-                            'optionalString', customSetting.select.options[i]),
-                      );
-                    },
-                    onDeleted: () {
-                      setState(() => _draftBands = null);
-                      widget.controller.updateSetting(
-                        'customEqualizerProfile',
-                        encodeSettingValue('modifiableSelectCommand', {
-                          'type': 'remove',
-                          'name': customSetting.select.options[i],
-                        }),
-                      );
-                    },
-                  ),
-              ],
-            ),
-        ],
+        ),
       ],
+      if (customSetting is ModifiableSelectSetting) ...[
+        AppSectionHeader(
+          title: 'CUSTOM PROFILES',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (eq is EqualizerSetting) ...[
+                AppButton(
+                  label: 'Import/Export',
+                  icon: Icons.swap_vert_rounded,
+                  primary: false,
+                  onPressed: () => _showImportExportSheet(context, device),
+                ),
+                const SizedBox(width: 8),
+              ],
+              AppButton(
+                label: 'Save',
+                icon: Icons.add_rounded,
+                primary: false,
+                onPressed: () => _showSaveCustomProfileSheet(context),
+              ),
+            ],
+          ),
+        ),
+        if (customSetting.select.options.isEmpty)
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              'No custom profiles saved yet. Adjust the bands above and tap Save.',
+              style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < customSetting.select.options.length; i++)
+                AppChip(
+                  label: customSetting.select.localizedOptions[i],
+                  selected:
+                      customSetting.value == customSetting.select.options[i],
+                  onPressed: () {
+                    setState(() => _draftBands = null);
+                    widget.controller.updateSetting(
+                      'customEqualizerProfile',
+                      encodeSettingValue(
+                          'optionalString', customSetting.select.options[i]),
+                    );
+                  },
+                  onDeleted: () {
+                    setState(() => _draftBands = null);
+                    widget.controller.updateSetting(
+                      'customEqualizerProfile',
+                      encodeSettingValue('modifiableSelectCommand', {
+                        'type': 'remove',
+                        'name': customSetting.select.options[i],
+                      }),
+                    );
+                  },
+                ),
+            ],
+          ),
+      ],
+    ];
+
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: sections,
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Sound Effects')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: sections,
+      ),
     );
   }
 
@@ -316,35 +375,20 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
     showAppSheet<void>(
       context: context,
       builder: (ctx) {
-        final p = AppPalette.of(ctx);
+        final tt = Theme.of(ctx).textTheme;
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
               'Save Custom EQ Profile',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: p.onSurface,
-              ),
+              style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: p.surfaceContainer,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.outlineVariant),
-              ),
-              child: EditableText(
-                controller: textController,
-                focusNode: FocusNode(),
-                autofocus: true,
-                style: TextStyle(fontSize: 15, color: p.onSurface),
-                cursorColor: p.primary,
-                backgroundCursorColor: p.primaryContainer,
-              ),
+            AppTextField(
+              controller: textController,
+              hintText: 'Profile name',
+              autofocus: true,
             ),
             const SizedBox(height: 16),
             Row(
@@ -382,131 +426,360 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
 
   void _showImportExportSheet(
       BuildContext context, DeviceStateSnapshot device) {
+    final eq = device.setting('volumeAdjustments');
+    if (eq is! EqualizerSetting) return;
     final exportSetting = device.setting('exportCustomEqualizerProfilesOutput');
-    final exportText = exportSetting is InformationSetting
-        ? exportSetting.value
-        : '';
+    final exportText =
+        exportSetting is InformationSetting ? exportSetting.value : '';
+    final hasNativeImport =
+        device.setting('importCustomEqualizerProfiles') != null;
     final importController = TextEditingController();
+    final nameController = TextEditingController(text: 'Imported EQ');
 
     showAppSheet<void>(
       context: context,
-      builder: (ctx) {
-        final p = AppPalette.of(ctx);
-        return SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Import / Export EQ Profiles',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: p.onSurface,
-                ),
-              ),
-              if (exportText.isNotEmpty) ...[
-                const SizedBox(height: 12),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) {
+          final cs = Theme.of(context).colorScheme;
+          final tt = Theme.of(context).textTheme;
+          final parsed = parseEqualizerImport(
+            importController.text,
+            eq.spec,
+            defaultName: nameController.text.trim().isEmpty
+                ? 'Imported EQ'
+                : nameController.text.trim(),
+          );
+          final preview = parsed.isNotEmpty ? parsed.first : null;
+          final previewBands = preview?.toScaledInts(eq.spec);
+
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 Text(
-                  'Exported Profiles',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: p.onSurfaceVariant,
-                  ),
+                  'Import / Export EQ',
+                  style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: p.surfaceContainer,
-                    borderRadius: BorderRadius.circular(14),
+                if (exportText.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Exported Profiles',
+                          style: tt.labelLarge
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                      AppButton(
+                        label: 'Copy',
+                        icon: Icons.copy_rounded,
+                        primary: false,
+                        onPressed: () =>
+                            Clipboard.setData(ClipboardData(text: exportText)),
+                      ),
+                    ],
                   ),
-                  child: Text(
-                    exportText,
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                      color: p.onSurfaceVariant,
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      exportText,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                        color: cs.onSurfaceVariant,
+                      ),
                     ),
                   ),
+                ],
+                const SizedBox(height: 14),
+                Text(
+                  'Paste AutoEQ / Wavelet GraphicEQ, EqualizerAPO Parametric, Poweramp JSON, OpenSCQ30 JSON, or CSV',
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
                 const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: AppButton(
-                    label: 'Copy Export',
-                    icon: Icons.copy_rounded,
-                    primary: false,
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: exportText));
-                    },
+                AppTextField(
+                  controller: importController,
+                  maxLines: 4,
+                  monospace: true,
+                  hintText:
+                      'GraphicEQ: 25 -1.2; 100 2.0; ...  or  Filter 1: ON PK Fc 100 Hz Gain 2.5 dB Q 1.4',
+                  onChanged: (_) => setModalState(() {}),
+                ),
+                if (preview != null && previewBands != null) ...[
+                  const SizedBox(height: 12),
+                  AppCard(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                parsed.length > 1
+                                    ? '${parsed.length} profiles • ${preview.formatLabel}'
+                                    : preview.formatLabel,
+                                style: tt.labelMedium?.copyWith(
+                                  color: cs.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${eq.spec.bandHz.length} bands',
+                              style: tt.labelSmall
+                                  ?.copyWith(color: cs.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          height: 64,
+                          width: double.infinity,
+                          child: CustomPaint(
+                            painter: EqCurvePainter(
+                              values: previewBands,
+                              min: eq.spec.min,
+                              max: eq.spec.max,
+                              lineColor: cs.primary,
+                              fillColor: cs.primary.withValues(alpha: 0.16),
+                              gridColor:
+                                  cs.outlineVariant.withValues(alpha: 0.25),
+                              nodeFill: cs.surface,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                  if (parsed.length == 1) ...[
+                    const SizedBox(height: 10),
+                    AppTextField(
+                      controller: nameController,
+                      hintText: 'Profile name',
+                    ),
+                  ],
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    AppButton(
+                      label: 'Close',
+                      primary: false,
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                    if (previewBands != null) ...[
+                      const SizedBox(width: 8),
+                      AppButton(
+                        label: 'Apply',
+                        primary: !hasNativeImport,
+                        onPressed: () {
+                          setState(() => _draftBands = previewBands);
+                          widget.controller.updateSetting(
+                            'volumeAdjustments',
+                            encodeSettingValue('i16Vec', previewBands),
+                          );
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                    ],
+                    if (hasNativeImport && parsed.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      AppButton(
+                        label: parsed.length > 1
+                            ? 'Import (${parsed.length})'
+                            : 'Save Profile',
+                        icon: Icons.download_rounded,
+                        onPressed: () {
+                          final profiles = parsed.length == 1
+                              ? [
+                                  ParsedEqProfile(
+                                    name: nameController.text.trim().isEmpty
+                                        ? parsed.first.name
+                                        : nameController.text.trim(),
+                                    dbValues: parsed.first.dbValues,
+                                    formatLabel: parsed.first.formatLabel,
+                                  ),
+                                ]
+                              : parsed;
+                          final encoded = ParsedEqProfile.encodeOpenScq30Json(
+                            profiles,
+                            eq.spec,
+                          );
+                          widget.controller.updateSetting(
+                            'importCustomEqualizerProfiles',
+                            encodeSettingValue('string', encoded),
+                          );
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                    ],
+                  ],
                 ),
               ],
-              const SizedBox(height: 12),
-              Text(
-                'Paste Profiles to Import',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: p.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: p.surfaceContainer,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: p.outlineVariant),
-                ),
-                child: EditableText(
-                  controller: importController,
-                  focusNode: FocusNode(),
-                  maxLines: 3,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontFamily: 'monospace',
-                    color: p.onSurface,
-                  ),
-                  cursorColor: p.primary,
-                  backgroundCursorColor: p.primaryContainer,
-                ),
-              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SpatialAudioCard extends StatelessWidget {
+  const _SpatialAudioCard({
+    required this.toggle,
+    required this.mode,
+    required this.musicMode,
+    required this.controller,
+  });
+
+  final ToggleSetting? toggle;
+  final SelectSetting? mode;
+  final SelectSetting? musicMode;
+  final AppController controller;
+
+  IconData _modeIcon(String id) {
+    final k = id.toLowerCase();
+    if (k.contains('movie') || k.contains('cinema')) return Icons.movie_rounded;
+    if (k.contains('gam')) return Icons.sports_esports_rounded;
+    return Icons.music_note_rounded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final enabled = toggle?.value ?? true;
+
+    return AppCard(
+      padding: const EdgeInsets.all(18),
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AppRow(
+              leading: const AppIconBadge(icon: Icons.surround_sound_rounded),
+              title: 'Spatial Audio',
+              onTap: toggle == null
+                  ? null
+                  : () => controller.updateSetting(
+                        'spatialAudio',
+                        encodeSettingValue('bool', !toggle!.value),
+                      ),
+              trailing: toggle == null
+                  ? null
+                  : AppSwitch(
+                      value: toggle!.value,
+                      onChanged: (v) => controller.updateSetting(
+                        'spatialAudio',
+                        encodeSettingValue('bool', v),
+                      ),
+                    ),
+            ),
+            if (mode != null && mode!.select.options.isNotEmpty) ...[
               const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              M3ESegmentedRow(
+                outerRadius: 18,
+                innerRadius: 6,
+                gap: 3,
+                selectedRadius: 18,
+                pressedScale: 0.96,
+                color: cs.surfaceContainerHigh,
+                selectedColor: cs.primary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 12,
+                ),
+                isSelected: (i) =>
+                    enabled && mode!.value == mode!.select.options[i],
+                onTap: (idx) {
+                  final updates =
+                      <({String settingId, Map<String, dynamic> value})>[
+                    if (toggle != null && !toggle!.value)
+                      (
+                        settingId: 'spatialAudio',
+                        value: encodeSettingValue('bool', true),
+                      ),
+                    (
+                      settingId: 'spatialAudioMode',
+                      value: encodeSettingValue(
+                        'string',
+                        mode!.select.options[idx],
+                      ),
+                    ),
+                  ];
+                  controller.updateSettings(updates);
+                },
                 children: [
-                  AppButton(
-                    label: 'Close',
-                    primary: false,
-                    onPressed: () => Navigator.of(ctx).pop(),
-                  ),
-                  const SizedBox(width: 10),
-                  AppButton(
-                    label: 'Import',
-                    icon: Icons.download_rounded,
-                    onPressed: () {
-                      final text = importController.text.trim();
-                      if (text.isNotEmpty) {
-                        widget.controller.updateSetting(
-                          'importCustomEqualizerProfiles',
-                          encodeSettingValue('string', text),
-                        );
-                      }
-                      Navigator.of(ctx).pop();
-                    },
-                  ),
+                  for (var i = 0; i < mode!.select.options.length; i++)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _modeIcon(mode!.select.options[i]),
+                          size: 20,
+                          color: enabled &&
+                                  mode!.value == mode!.select.options[i]
+                              ? cs.onPrimary
+                              : cs.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          mode!.select.localizedOptions[i],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tt.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: enabled &&
+                                    mode!.value == mode!.select.options[i]
+                                ? cs.onPrimary
+                                : cs.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ],
-          ),
-        );
-      },
+            if (musicMode != null && musicMode!.select.options.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Head Tracking',
+                style: tt.labelLarge?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 6),
+              AppSegmentedSwitch<String>(
+                value: musicMode!.value,
+                segments: [
+                  for (var i = 0; i < musicMode!.select.options.length; i++)
+                    (
+                      value: musicMode!.select.options[i],
+                      label: musicMode!.select.localizedOptions[i],
+                      icon: null,
+                    ),
+                ],
+                onChanged: (v) => controller.updateSetting(
+                  'spatialAudioMusicMode',
+                  encodeSettingValue('string', v),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -534,13 +807,12 @@ class _VerticalBandControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
+    final cs = Theme.of(context).colorScheme;
     final db = value / scale;
     final dbText = '${db > 0 ? '+' : ''}${db.toStringAsFixed(1)}';
     final freqText = freqHz >= 1000
         ? '${(freqHz / 1000).toStringAsFixed(freqHz % 1000 == 0 ? 0 : 1)}k'
         : '$freqHz';
-    final norm = max == min ? 0.5 : (value - min) / (max - min);
 
     return Column(
       children: [
@@ -549,55 +821,36 @@ class _VerticalBandControl extends StatelessWidget {
           style: TextStyle(
             fontSize: 10,
             fontWeight: FontWeight.w700,
-            color: value == 0 ? p.onSurfaceVariant : p.primary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: value == 0 ? cs.onSurfaceVariant : cs.primary,
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final h = constraints.maxHeight;
-              int valueFromDy(double dy) {
-                final t = (1.0 - (dy / h)).clamp(0.0, 1.0);
-                return (min + t * (max - min)).round();
-              }
-
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onVerticalDragUpdate: readOnly
-                    ? null
-                    : (d) => onChanged(valueFromDy(d.localPosition.dy)),
-                onVerticalDragEnd: readOnly
-                    ? null
-                    : (_) => onChangeEnd(value),
-                onTapDown: readOnly
-                    ? null
-                    : (d) => onChangeEnd(valueFromDy(d.localPosition.dy)),
-                child: Center(
-                  child: SizedBox(
-                    width: 24,
-                    height: h,
-                    child: CustomPaint(
-                      painter: _VerticalTrackPainter(
-                        norm: norm,
-                        activeColor: p.primary,
-                        trackColor: p.surfaceHigh,
-                        thumbColor: p.onPrimary,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
+          child: M3ESlider(
+            orientation: Axis.vertical,
+            value: value.toDouble().clamp(min.toDouble(), max.toDouble()),
+            min: min.toDouble(),
+            max: max.toDouble(),
+            enabled: !readOnly,
+            decoration: M3ESliderDecoration(
+              trackHeight: 5,
+              trackCornerRadius: 99,
+              thumbWidth: 14,
+              thumbHeight: 14,
+              colors: appSliderColors(cs),
+            ),
+            onChanged: readOnly ? null : (v) => onChanged(v.round()),
+            onChangeEnd: readOnly ? null : (v) => onChangeEnd(v.round()),
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Text(
           freqText,
           style: TextStyle(
             fontSize: 10,
             fontWeight: FontWeight.w600,
-            color: p.onSurfaceVariant,
+            color: cs.onSurfaceVariant,
           ),
         ),
       ],
@@ -605,56 +858,8 @@ class _VerticalBandControl extends StatelessWidget {
   }
 }
 
-class _VerticalTrackPainter extends CustomPainter {
-  const _VerticalTrackPainter({
-    required this.norm,
-    required this.activeColor,
-    required this.trackColor,
-    required this.thumbColor,
-  });
-
-  final double norm;
-  final Color activeColor;
-  final Color trackColor;
-  final Color thumbColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    const trackW = 6.0;
-    const pad = 8.0;
-    final top = pad;
-    final bottom = size.height - pad;
-    final midY = (top + bottom) / 2;
-    final thumbY = bottom - (bottom - top) * norm.clamp(0.0, 1.0);
-
-    final trackPaint = Paint()..color = trackColor;
-    canvas.drawRRect(
-      RRect.fromLTRBR(cx - trackW / 2, top, cx + trackW / 2, bottom,
-          const Radius.circular(99)),
-      trackPaint,
-    );
-
-    final activePaint = Paint()..color = activeColor;
-    final fillTop = thumbY < midY ? thumbY : midY;
-    final fillBottom = thumbY > midY ? thumbY : midY;
-    canvas.drawRRect(
-      RRect.fromLTRBR(cx - trackW / 2, fillTop, cx + trackW / 2, fillBottom,
-          const Radius.circular(99)),
-      activePaint,
-    );
-
-    canvas.drawCircle(Offset(cx, thumbY), 7.5, activePaint);
-    canvas.drawCircle(Offset(cx, thumbY), 3.0, Paint()..color = thumbColor);
-  }
-
-  @override
-  bool shouldRepaint(_VerticalTrackPainter old) =>
-      old.norm != norm || old.activeColor != activeColor;
-}
-
-class _EqCurvePainter extends CustomPainter {
-  const _EqCurvePainter({
+class EqCurvePainter extends CustomPainter {
+  const EqCurvePainter({
     required this.values,
     required this.min,
     required this.max,
@@ -678,16 +883,18 @@ class _EqCurvePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (values.isEmpty) return;
 
-    final gridPaint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
-    for (final frac in [0.25, 0.5, 0.75]) {
-      final y = size.height * frac;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    if (showNodes) {
+      final gridPaint = Paint()
+        ..color = gridColor
+        ..strokeWidth = 1;
+      for (final frac in [0.25, 0.5, 0.75]) {
+        final y = size.height * frac;
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+      }
     }
 
-    const padX = 10.0;
-    const padY = 12.0;
+    final padX = showNodes ? 10.0 : 4.0;
+    final padY = showNodes ? 12.0 : 4.0;
     final usableW = (size.width - padX * 2).clamp(1.0, double.infinity);
     final usableH = (size.height - padY * 2).clamp(1.0, double.infinity);
     final span = (max - min).toDouble();
@@ -741,6 +948,6 @@ class _EqCurvePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_EqCurvePainter old) =>
+  bool shouldRepaint(EqCurvePainter old) =>
       old.values != values || old.lineColor != lineColor;
 }

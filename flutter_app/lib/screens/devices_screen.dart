@@ -1,16 +1,103 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Icons;
-import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:m3e_core/m3e_core.dart';
 
 import '../models/openscq30_models.dart';
 import '../state/app_controller.dart';
 import '../state/theme_controller.dart';
 import '../theme/ui_kit.dart';
 
-class DevicesScreen extends StatelessWidget {
-  const DevicesScreen({
-    super.key,
+void showDevicesSheet(BuildContext context, AppController appController) {
+  showAppSheet<void>(
+    context: context,
+    builder: (ctx) => ListenableBuilder(
+      listenable: appController,
+      builder: (context, _) {
+        final cs = Theme.of(context).colorScheme;
+        final tt = Theme.of(context).textTheme;
+        return SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Devices',
+                          style: tt.titleLarge
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          appController.isNativeBackend
+                              ? 'Native openscq30-lib Rust backend'
+                              : 'Preview mode',
+                          style:
+                              tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AppButton(
+                    label: 'Add',
+                    icon: Icons.add_rounded,
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      showAddDeviceSheet(context, appController);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              PairedDevicesList(
+                appController: appController,
+                onAfterAction: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
+
+void showAddDeviceSheet(BuildContext context, AppController appController) {
+  showAppSheet<void>(
+    context: context,
+    builder: (ctx) => _AddDeviceSheetBody(appController: appController),
+  );
+}
+
+String _schemeVariantLabel(DynamicSchemeVariant v) => switch (v) {
+      DynamicSchemeVariant.tonalSpot => 'Tonal Spot',
+      DynamicSchemeVariant.expressive => 'Expressive',
+      DynamicSchemeVariant.vibrant => 'Vibrant',
+      DynamicSchemeVariant.fidelity => 'Fidelity',
+      DynamicSchemeVariant.neutral => 'Neutral',
+      DynamicSchemeVariant.monochrome => 'Monochrome',
+      _ => v.name,
+    };
+
+void openAppSettingsPage(
+  BuildContext context, {
+  required AppController appController,
+  required ThemeController themeController,
+}) {
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => _AppSettingsPage(
+        appController: appController,
+        themeController: themeController,
+      ),
+    ),
+  );
+}
+
+class _AppSettingsPage extends StatelessWidget {
+  const _AppSettingsPage({
     required this.appController,
     required this.themeController,
   });
@@ -20,328 +107,313 @@ class DevicesScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    final activeMac = appController.activeDevice?.macAddress;
+    const themeModes = [
+      (
+        value: AppThemeMode.system,
+        label: 'Auto',
+        icon: Icons.brightness_auto_rounded,
+      ),
+      (
+        value: AppThemeMode.light,
+        label: 'Light',
+        icon: Icons.light_mode_rounded,
+      ),
+      (
+        value: AppThemeMode.dark,
+        label: 'Dark',
+        icon: Icons.dark_mode_rounded,
+      ),
+    ];
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-      children: [
-        AppSectionHeader(
-          title: 'Your Soundcore Devices',
-          subtitle: appController.isNativeBackend
-              ? 'Connected via native openscq30-lib Rust backend'
-              : 'Preview mode (compile openscq30-flutter-ffi for live Bluetooth)',
-          trailing: AppButton(
-            label: 'Add Device',
-            icon: Icons.add_rounded,
-            onPressed: () => _openAddDeviceSheet(context),
-          ),
-        ),
-        if (appController.pairedDevices.isEmpty)
-          AppCard(
-            padding: const EdgeInsets.all(20),
-            child: Text(
-              'No paired devices yet. Tap "Add Device" to pair a Bluetooth device or add any of the 40+ Soundcore models in Demo Mode.',
-              style: TextStyle(fontSize: 13, color: p.onSurfaceVariant),
-            ),
-          )
-        else
-          AppGroupedColumn(
-            children: [
-              for (final d in appController.pairedDevices)
-                AppRow(
-                  leading: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: d.macAddress == activeMac
-                          ? p.primaryContainer
-                          : p.surfaceHigh,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      Icons.headphones_rounded,
-                      color: d.macAddress == activeMac
-                          ? p.onPrimaryContainer
-                          : p.onSurfaceVariant,
-                    ),
-                  ),
-                  title: _modelDisplayName(d.model),
-                  subtitle:
-                      '${d.macAddress}${d.isDemo ? ' • Demo' : ''}${d.macAddress == activeMac ? ' • Active' : ''}',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: ListenableBuilder(
+        listenable: Listenable.merge([themeController, appController]),
+        builder: (context, _) {
+          final cs = Theme.of(context).colorScheme;
+          final tt = Theme.of(context).textTheme;
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                children: [
+                  const AppSectionHeader(title: 'APPEARANCE'),
+                  AppGroupedColumn(
                     children: [
-                      if (d.macAddress == activeMac)
-                        AppButton(
-                          label: 'Disconnect',
-                          primary: false,
-                          onPressed: appController.disconnect,
-                        )
-                      else
-                        AppButton(
-                          label: 'Connect',
-                          onPressed: () => appController.connect(d.macAddress),
+                      Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Theme',
+                              style: tt.titleSmall?.copyWith(
+                                color: cs.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            M3ESegmentedRow(
+                              outerRadius: 16,
+                              innerRadius: 6,
+                              gap: 3,
+                              selectedRadius: 16,
+                              color: cs.surfaceContainerHigh,
+                              selectedColor: cs.primary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 10,
+                              ),
+                              isSelected: (i) =>
+                                  themeModes[i].value ==
+                                  themeController.themeMode,
+                              onTap: (i) => themeController
+                                  .setThemeMode(themeModes[i].value),
+                              children: [
+                                for (final m in themeModes)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        m.icon,
+                                        size: 16,
+                                        color:
+                                            m.value == themeController.themeMode
+                                                ? cs.onPrimary
+                                                : cs.onSurfaceVariant,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        m.label,
+                                        style: tt.labelMedium?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: m.value ==
+                                                  themeController.themeMode
+                                              ? cs.onPrimary
+                                              : cs.onSurface,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
-                      const SizedBox(width: 6),
-                      GestureDetector(
-                        onTap: () => appController.unpair(d.macAddress),
-                        child: Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Icon(
-                            Icons.delete_outline_rounded,
-                            size: 20,
-                            color: p.error,
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          AppRow(
+                            leading: const AppIconBadge(
+                              icon: Icons.auto_awesome_rounded,
+                            ),
+                            title: 'Dynamic',
+                            subtitle: 'System accent',
+                            onTap: () => themeController.setUseDynamicColor(
+                                !themeController.useDynamicColor),
+                            trailing: AppSwitch(
+                              value: themeController.useDynamicColor,
+                              onChanged: themeController.setUseDynamicColor,
+                            ),
                           ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+                            child: Wrap(
+                              spacing: 12,
+                              runSpacing: 10,
+                              children: [
+                                for (final swatch
+                                    in ThemeController.seedSwatches)
+                                  Builder(
+                                    builder: (context) {
+                                      final isPicked =
+                                          !themeController.useDynamicColor &&
+                                              themeController.seedColor
+                                                      .toARGB32() ==
+                                                  swatch.color.toARGB32();
+                                      return AppSpringBounce(
+                                        triggerKey: isPicked,
+                                        child: GestureDetector(
+                                          onTap: () => themeController
+                                              .setSeedColor(swatch.color),
+                                          child: AnimatedSwitcher(
+                                            duration:
+                                                const Duration(milliseconds: 220),
+                                            transitionBuilder: (child, anim) =>
+                                                ScaleTransition(
+                                              scale: Tween<double>(
+                                                begin: 0.82,
+                                                end: 1.0,
+                                              ).animate(anim),
+                                              child: child,
+                                            ),
+                                            child: M3EContainer(
+                                              isPicked
+                                                  ? Shapes.l4LeafClover
+                                                  : Shapes.circle,
+                                              key: ValueKey(isPicked),
+                                              width: isPicked ? 38 : 34,
+                                              height: isPicked ? 38 : 34,
+                                              color: swatch.color,
+                                              border: BorderSide(
+                                                color: isPicked
+                                                    ? cs.onSurface
+                                                    : cs.outlineVariant,
+                                                width: isPicked ? 2 : 1,
+                                              ),
+                                              child: isPicked
+                                                  ? const Icon(
+                                                      Icons.check_rounded,
+                                                      size: 18,
+                                                      color: Colors.white,
+                                                    )
+                                                  : const SizedBox.shrink(),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Palette Style',
+                              style: tt.titleSmall?.copyWith(
+                                color: cs.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final variant
+                                    in ThemeController.schemeVariants)
+                                  ChoiceChip(
+                                    showCheckmark: false,
+                                    label: Text(_schemeVariantLabel(variant)),
+                                    selected: themeController.schemeVariant ==
+                                        variant,
+                                    onSelected: (_) => themeController
+                                        .setSchemeVariant(variant),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-            ],
-          ),
-        const AppSectionHeader(
-          title: 'Appearance & Design System',
-          subtitle: 'Switch live between Material 3 Expressive and Prism UI',
-        ),
-        AppCard(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'UI Engine',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: p.onSurface,
-                ),
-              ),
-              const SizedBox(height: 8),
-              AppSegmentedSwitch<AppDesignSystem>(
-                value: themeController.designSystem,
-                segments: const [
-                  (
-                    value: AppDesignSystem.m3e,
-                    label: 'M3E Core',
-                    icon: Icons.auto_awesome_rounded,
-                  ),
-                  (
-                    value: AppDesignSystem.prism,
-                    label: 'Prism UI',
-                    icon: Icons.blur_on_rounded,
-                  ),
-                ],
-                onChanged: themeController.setDesignSystem,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Theme Mode',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: p.onSurface,
-                ),
-              ),
-              const SizedBox(height: 8),
-              AppSegmentedSwitch<AppThemeMode>(
-                value: themeController.themeMode,
-                segments: const [
-                  (
-                    value: AppThemeMode.system,
-                    label: 'System',
-                    icon: Icons.brightness_auto_rounded,
-                  ),
-                  (
-                    value: AppThemeMode.light,
-                    label: 'Light',
-                    icon: Icons.light_mode_rounded,
-                  ),
-                  (
-                    value: AppThemeMode.dark,
-                    label: 'Dark',
-                    icon: Icons.dark_mode_rounded,
-                  ),
-                ],
-                onChanged: themeController.setThemeMode,
-              ),
-              const SizedBox(height: 16),
-              AppRow(
-                title: 'Dynamic System Colors',
-                subtitle: 'Uses Android Material You / Windows system accent',
-                leading: Icon(Icons.palette_rounded, color: p.primary),
-                trailing: AppSwitch(
-                  value: themeController.useDynamicColor,
-                  onChanged: themeController.setUseDynamicColor,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                themeController.useDynamicColor
-                    ? 'Fallback Accent Color'
-                    : 'Accent Seed Color',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: p.onSurface,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  for (final swatch in ThemeController.seedSwatches)
-                    GestureDetector(
-                      onTap: () => themeController.setSeedColor(swatch.color),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: swatch.color,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: themeController.seedColor.toARGB32() ==
-                                    swatch.color.toARGB32()
-                                ? p.onSurface
-                                : p.outlineVariant.withValues(alpha: 0.4),
-                            width: themeController.seedColor.toARGB32() ==
-                                    swatch.color.toARGB32()
-                                ? 3
-                                : 1.5,
-                          ),
+                  const AppSectionHeader(title: 'DIAGNOSTICS'),
+                  AppGroupedColumn(
+                    children: [
+                      AppRow(
+                        leading: const AppIconBadge(
+                          icon: Icons.description_outlined,
                         ),
-                        child: themeController.seedColor.toARGB32() ==
-                                swatch.color.toARGB32()
-                            ? const Icon(
-                                Icons.check_rounded,
-                                size: 18,
-                                color: Color(0xFFFFFFFF),
-                              )
-                            : null,
+                        title: 'View Logs',
+                        subtitle: '${appController.combinedLogs.length} entries',
+                        trailing: Icon(Icons.chevron_right_rounded,
+                            color: cs.onSurfaceVariant),
+                        onTap: () => showLogsSheet(context, appController),
                       ),
-                    ),
+                      AppRow(
+                        leading: const AppIconBadge(
+                          icon: Icons.copy_rounded,
+                        ),
+                        title: 'Copy Logs',
+                        subtitle: 'Copy to clipboard',
+                        onTap: () {
+                          final text = appController.combinedLogs.join('\n');
+                          Clipboard.setData(ClipboardData(text: text));
+                        },
+                      ),
+                    ],
+                  ),
                 ],
               ),
-              if (themeController.designSystem == AppDesignSystem.prism) ...[
-                const SizedBox(height: 16),
-                Text(
-                  'Prism Color Style',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: p.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final style in prism.ColorStyle.values)
-                      AppChip(
-                        label: style.name[0].toUpperCase() +
-                            style.name.substring(1),
-                        selected: themeController.prismStyle == style,
-                        onPressed: () => themeController.setPrismStyle(style),
-                      ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-        const AppSectionHeader(
-          title: 'Diagnostics & Logs',
-          subtitle: 'Inspect or copy Rust FFI + Dart + Bluetooth logs',
-        ),
-        AppCard(
-          padding: const EdgeInsets.all(16),
-          child: Row(
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+void showLogsSheet(BuildContext context, AppController appController) {
+  final lines = appController.combinedLogs;
+  final joined = lines.join('\n');
+  showAppSheet<void>(
+    context: context,
+    builder: (ctx) {
+      final cs = Theme.of(ctx).colorScheme;
+      final tt = Theme.of(ctx).textTheme;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
               Expanded(
-                child: AppButton(
-                  label: 'View Logs',
-                  icon: Icons.terminal_rounded,
-                  primary: false,
-                  onPressed: () => _openLogsSheet(context),
+                child: Text(
+                  'Diagnostic Logs (${lines.length})',
+                  style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              const SizedBox(width: 10),
               AppButton(
-                label: 'Copy Logs',
+                label: 'Copy',
                 icon: Icons.copy_rounded,
                 primary: false,
-                onPressed: () {
-                  final text = appController.combinedLogs.join('\n');
-                  Clipboard.setData(ClipboardData(text: text));
-                },
+                onPressed: () => Clipboard.setData(ClipboardData(text: joined)),
               ),
             ],
           ),
-        ),
-      ],
-    );
-  }
-
-  void _openLogsSheet(BuildContext context) {
-    final lines = appController.combinedLogs;
-    final joined = lines.join('\n');
-    showAppSheet<void>(
-      context: context,
-      builder: (ctx) {
-        final p = AppPalette.of(ctx);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Diagnostic Logs (${lines.length} lines)',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: p.onSurface,
-                    ),
-                  ),
-                ),
-                AppButton(
-                  label: 'Copy',
-                  icon: Icons.copy_rounded,
-                  primary: false,
-                  onPressed: () =>
-                      Clipboard.setData(ClipboardData(text: joined)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Flexible(
-              child: Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: p.surfaceContainer,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: SingleChildScrollView(
-                  child: Text(
-                    joined.isEmpty ? '(No logs yet)' : joined,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                      color: p.onSurface,
-                    ),
+          const SizedBox(height: 10),
+          Flexible(
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: SingleChildScrollView(
+                child: Text(
+                  joined.isEmpty ? '(No logs yet)' : joined,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    color: cs.onSurface,
                   ),
                 ),
               ),
             ),
-          ],
-        );
-      },
-    );
-  }
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class PairedDevicesList extends StatelessWidget {
+  const PairedDevicesList({
+    super.key,
+    required this.appController,
+    this.onAfterAction,
+  });
+
+  final AppController appController;
+  final VoidCallback? onAfterAction;
 
   String _modelDisplayName(String modelCode) {
     final match =
@@ -349,10 +421,59 @@ class DevicesScreen extends StatelessWidget {
     return match?.name ?? modelCode;
   }
 
-  void _openAddDeviceSheet(BuildContext context) {
-    showAppSheet<void>(
-      context: context,
-      builder: (ctx) => _AddDeviceSheetBody(appController: appController),
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final activeMac = appController.activeDevice?.macAddress;
+
+    if (appController.pairedDevices.isEmpty) {
+      return AppCard(
+        padding: const EdgeInsets.all(18),
+        child: Text(
+          'No paired devices yet. Tap "Add" to pair a Bluetooth device or add any Soundcore model in Demo Mode.',
+          style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+        ),
+      );
+    }
+
+    return AppGroupedColumn(
+      children: [
+        for (final d in appController.pairedDevices)
+          AppRow(
+            leading: DeviceImage(modelCode: d.model, size: 40),
+            title: _modelDisplayName(d.model),
+            subtitle:
+                '${d.macAddress}${d.isDemo ? ' • Demo' : ''}${d.macAddress == activeMac ? ' • Active' : ''}',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (d.macAddress == activeMac)
+                  AppButton(
+                    label: 'Disconnect',
+                    primary: false,
+                    onPressed: () {
+                      appController.disconnect();
+                      onAfterAction?.call();
+                    },
+                  )
+                else
+                  AppButton(
+                    label: 'Connect',
+                    onPressed: () {
+                      appController.connect(d.macAddress);
+                      onAfterAction?.call();
+                    },
+                  ),
+                IconButton(
+                  icon: Icon(Icons.delete_outline_rounded,
+                      size: 20, color: cs.error),
+                  onPressed: () => appController.unpair(d.macAddress),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -367,35 +488,34 @@ class _AddDeviceSheetBody extends StatefulWidget {
 }
 
 class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
+  DeviceModelInfo? _selectedModel;
   bool _isDemo = false;
-  late String _selectedModel;
   String _modelQuery = '';
   final _searchController = TextEditingController();
-  final _searchFocus = FocusNode();
   List<ConnectionDescriptor> _discovered = const [];
   bool _scanning = false;
 
   @override
-  void initState() {
-    super.initState();
-    _selectedModel = widget.appController.models.isNotEmpty
-        ? widget.appController.models.first.model
-        : 'SoundcoreA3947';
-    _scan();
-  }
-
-  @override
   void dispose() {
     _searchController.dispose();
-    _searchFocus.dispose();
     super.dispose();
   }
 
+  void _pickModel(DeviceModelInfo model) {
+    setState(() {
+      _selectedModel = model;
+      _discovered = const [];
+    });
+    _scan();
+  }
+
   Future<void> _scan() async {
+    final model = _selectedModel;
+    if (model == null) return;
     setState(() => _scanning = true);
     try {
       final results = await widget.appController.discoverDevices(
-        _selectedModel,
+        model.model,
         isDemo: _isDemo,
       );
       if (mounted) setState(() => _discovered = results);
@@ -406,116 +526,136 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    final q = _modelQuery.trim().toLowerCase();
-    final filteredModels = q.isEmpty
-        ? widget.appController.models
-        : widget.appController.models
-            .where((m) =>
-                m.name.toLowerCase().contains(q) ||
-                m.model.toLowerCase().contains(q))
-            .toList();
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final selected = _selectedModel;
 
-    return SingleChildScrollView(
-      child: Column(
+    if (selected == null) {
+      final q = _modelQuery.trim().toLowerCase();
+      final filteredModels = q.isEmpty
+          ? widget.appController.models
+          : widget.appController.models
+              .where((m) =>
+                  m.name.toLowerCase().contains(q) ||
+                  m.model.toLowerCase().contains(q))
+              .toList();
+
+      return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Add Soundcore Device',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: p.onSurface,
+            'Select Your Model',
+            style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _searchController,
+            onChanged: (v) => setState(() => _modelQuery = v),
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search_rounded),
+              hintText:
+                  'Search ${widget.appController.models.length} models (Q30, Liberty 4...)',
+              filled: true,
+              fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.6),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide.none,
+              ),
             ),
           ),
           const SizedBox(height: 12),
-          AppSegmentedSwitch<bool>(
-            value: _isDemo,
-            segments: const [
-              (value: false, label: 'Bluetooth', icon: Icons.bluetooth_rounded),
-              (value: true, label: 'Demo Mode', icon: Icons.science_rounded),
-            ],
-            onChanged: (v) {
-              setState(() => _isDemo = v);
-              _scan();
-            },
-          ),
-          const SizedBox(height: 14),
-          Text(
-            'Select Your Model (${filteredModels.length})',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: p.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: p.surfaceContainer,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: p.outlineVariant.withValues(alpha: 0.6)),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.search_rounded, size: 16, color: p.onSurfaceVariant),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [
-                      if (_modelQuery.isEmpty)
-                        Text(
-                          'Filter models (e.g. Q30, Liberty 4, Space One...)',
-                          style: TextStyle(
-                              fontSize: 13, color: p.onSurfaceVariant),
-                        ),
-                      EditableText(
-                        controller: _searchController,
-                        focusNode: _searchFocus,
-                        style: TextStyle(fontSize: 13, color: p.onSurface),
-                        cursorColor: p.primary,
-                        backgroundCursorColor: p.primaryContainer,
-                        onChanged: (v) => setState(() => _modelQuery = v),
+          Flexible(
+            child: filteredModels.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                      child: Text(
+                        'No matching Soundcore models.',
+                        style: tt.bodyMedium
+                            ?.copyWith(color: cs.onSurfaceVariant),
                       ),
-                    ],
+                    ),
+                  )
+                : SingleChildScrollView(
+                    child: AppGroupedColumn(
+                      children: [
+                        for (final m in filteredModels)
+                          AppRow(
+                            leading: DeviceImage(modelCode: m.model, size: 36),
+                            title: m.name,
+                            subtitle: m.model.replaceFirst('Soundcore', ''),
+                            trailing: Icon(Icons.chevron_right_rounded,
+                                color: cs.onSurfaceVariant),
+                            onTap: () => _pickModel(m),
+                          ),
+                      ],
+                    ),
                   ),
+          ),
+        ],
+      );
+    }
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _selectedModel = null);
+      },
+      child: SingleChildScrollView(
+        child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => setState(() => _selectedModel = null),
+              ),
+              Expanded(
+                child: Text(
+                  selected.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              AppButton(
+                label: 'Refresh',
+                icon: Icons.refresh_rounded,
+                primary: false,
+                onPressed: _scanning ? null : _scan,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: AppSegmentedSwitch<bool>(
+              value: _isDemo,
+              segments: const [
+                (
+                  value: false,
+                  label: 'Bluetooth',
+                  icon: Icons.bluetooth_rounded,
+                ),
+                (
+                  value: true,
+                  label: 'Demo Mode',
+                  icon: Icons.science_rounded,
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: filteredModels.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (ctx, i) {
-                final m = filteredModels[i];
-                return AppChip(
-                  label: m.name.replaceFirst('Soundcore ', ''),
-                  selected: _selectedModel == m.model,
-                  onPressed: () {
-                    setState(() => _selectedModel = m.model);
-                    _scan();
-                  },
-                );
+              onChanged: (v) {
+                setState(() => _isDemo = v);
+                _scan();
               },
             ),
           ),
           const SizedBox(height: 14),
           if (_scanning)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Center(
-                child: Text(
-                  'Scanning...',
-                  style: TextStyle(color: p.onSurfaceVariant),
-                ),
-              ),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: M3EContainedLoadingIndicator()),
             )
           else if (_discovered.isEmpty)
             Padding(
@@ -523,8 +663,8 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
               child: Text(
                 _isDemo
                     ? 'No demo devices available.'
-                    : 'No paired Bluetooth devices found. Pair your headphones in system Bluetooth settings first.',
-                style: TextStyle(fontSize: 13, color: p.onSurfaceVariant),
+                    : 'No connected Bluetooth devices found. Connect your headphones in system Bluetooth settings first.',
+                style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
               ),
             )
           else
@@ -539,7 +679,7 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
                       onPressed: () async {
                         await widget.appController.pairAndConnect(
                           macAddress: d.macAddress,
-                          model: _selectedModel,
+                          model: selected.model,
                           isDemo: _isDemo,
                         );
                         if (context.mounted) Navigator.of(context).pop();
@@ -549,6 +689,7 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
               ],
             ),
         ],
+      ),
       ),
     );
   }

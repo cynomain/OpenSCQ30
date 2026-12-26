@@ -17,6 +17,10 @@ class AppController extends ChangeNotifier {
 
   bool _isLoading = true;
   bool _isBusy = false;
+  bool _isReconnecting = false;
+  bool _userDisconnected = false;
+  bool _disposed = false;
+  int _reconnectGen = 0;
   String? _errorMessage;
   List<DeviceModelInfo> _models = const [];
   List<PairedDevice> _pairedDevices = const [];
@@ -26,6 +30,7 @@ class AppController extends ChangeNotifier {
 
   bool get isLoading => _isLoading;
   bool get isBusy => _isBusy;
+  bool get isReconnecting => _isReconnecting;
   String? get errorMessage => _errorMessage;
   bool get isNativeBackend => _repo.isNativeBackend;
   String? get backendStatusMessage => _repo.backendStatusMessage;
@@ -40,7 +45,7 @@ class AppController extends ChangeNotifier {
       ];
 
   Future<void> initialize({
-    bool autoConnectFirstDemo = true,
+    bool autoConnect = true,
     bool enablePolling = true,
   }) async {
     _isLoading = true;
@@ -54,20 +59,7 @@ class AppController extends ChangeNotifier {
       _pairedDevices = await _repo.pairedDevices();
       AppLogger.info('app', 'Loaded ${_models.length} models, ${_pairedDevices.length} paired devices');
 
-      if (_pairedDevices.isEmpty && autoConnectFirstDemo) {
-        final demos = await _repo.listDevices('SoundcoreA3947', isDemo: true);
-        if (demos.isNotEmpty) {
-          final demoDevice = PairedDevice(
-            macAddress: demos.first.macAddress,
-            model: 'SoundcoreA3947',
-            isDemo: true,
-          );
-          await _repo.pair(demoDevice);
-          _pairedDevices = await _repo.pairedDevices();
-        }
-      }
-
-      if (_pairedDevices.isNotEmpty && autoConnectFirstDemo) {
+      if (_pairedDevices.isNotEmpty && autoConnect) {
         await connect(_pairedDevices.first.macAddress);
       }
 
@@ -96,14 +88,27 @@ class AppController extends ChangeNotifier {
   void _startRevisionPolling() {
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
-      if (_activeDevice == null || _isBusy) return;
+      if (_disposed || _activeDevice == null || _isBusy || _isReconnecting) {
+        return;
+      }
       final rev = _repo.pollRevision();
       if (rev != _lastRevision) {
         _lastRevision = rev;
         try {
-          _activeDevice = await _repo.deviceState();
+          final latest = await _repo.deviceState();
+          if (_disposed) return;
+          if (latest == null) {
+            if (!_userDisconnected && _activeDevice != null) {
+              _markDisconnectedAndReconnect(_activeDevice!.macAddress);
+            }
+            return;
+          }
+          _activeDevice = latest;
           _syncAndroidNotification();
           notifyListeners();
+          if (!latest.isConnected && !_userDisconnected) {
+            _scheduleAutoReconnect(latest.macAddress);
+          }
         } catch (e, st) {
           AppLogger.error('app', 'Revision poll refresh failed', e, st);
         }
@@ -111,7 +116,84 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  void _cancelReconnect() {
+    _reconnectGen++;
+    _isReconnecting = false;
+  }
+
+  void _markDisconnectedAndReconnect(String macAddress) {
+    final current = _activeDevice;
+    if (current != null && current.isConnected) {
+      _activeDevice = DeviceStateSnapshot(
+        macAddress: current.macAddress,
+        model: current.model,
+        modelName: current.modelName,
+        isConnected: false,
+        revision: current.revision,
+        categories: current.categories,
+        categoryTitles: current.categoryTitles,
+        settingTitles: current.settingTitles,
+        quickPresets: current.quickPresets,
+      );
+    }
+    _syncAndroidNotification();
+    _scheduleAutoReconnect(macAddress);
+  }
+
+  Future<void> _scheduleAutoReconnect(String macAddress) async {
+    if (_disposed || _userDisconnected || _isReconnecting) return;
+    final gen = ++_reconnectGen;
+    _isReconnecting = true;
+    _errorMessage = null;
+    notifyListeners();
+    AppLogger.info(
+      'app',
+      'Connection dropped for $macAddress; starting auto-reconnect (codec switch / RFCOMM drop)',
+    );
+
+    const delays = [
+      Duration(milliseconds: 1500),
+      Duration(milliseconds: 2000),
+      Duration(milliseconds: 3000),
+      Duration(milliseconds: 4000),
+      Duration(milliseconds: 5000),
+    ];
+
+    for (var i = 0; i < delays.length; i++) {
+      await Future<void>.delayed(delays[i]);
+      if (_disposed || _userDisconnected || gen != _reconnectGen) return;
+      AppLogger.info(
+        'app',
+        'Auto-reconnect attempt ${i + 1}/${delays.length} for $macAddress',
+      );
+      try {
+        final snapshot = await _repo.connect(macAddress);
+        if (_disposed || _userDisconnected || gen != _reconnectGen) return;
+        _activeDevice = snapshot;
+        _lastRevision = snapshot.revision;
+        _isReconnecting = false;
+        _errorMessage = null;
+        AppLogger.info('app', 'Auto-reconnected to ${snapshot.modelName}');
+        _syncAndroidNotification();
+        notifyListeners();
+        return;
+      } catch (e) {
+        AppLogger.warn(
+          'app',
+          'Auto-reconnect attempt ${i + 1} failed: $e',
+        );
+      }
+    }
+
+    if (!_disposed && gen == _reconnectGen) {
+      _isReconnecting = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> connect(String macAddress) async {
+    _cancelReconnect();
+    _userDisconnected = false;
     _isBusy = true;
     _errorMessage = null;
     notifyListeners();
@@ -126,11 +208,13 @@ class AppController extends ChangeNotifier {
       _errorMessage = 'Failed to connect: $e';
     } finally {
       _isBusy = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
   Future<void> disconnect() async {
+    _userDisconnected = true;
+    _cancelReconnect();
     _isBusy = true;
     notifyListeners();
     try {
@@ -141,7 +225,7 @@ class AppController extends ChangeNotifier {
       _errorMessage = e.toString();
     } finally {
       _isBusy = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -167,6 +251,8 @@ class AppController extends ChangeNotifier {
     required String model,
     required bool isDemo,
   }) async {
+    _cancelReconnect();
+    _userDisconnected = false;
     _isBusy = true;
     _errorMessage = null;
     notifyListeners();
@@ -182,13 +268,15 @@ class AppController extends ChangeNotifier {
       _errorMessage = 'Pairing failed: $e';
     } finally {
       _isBusy = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
   Future<void> unpair(String macAddress) async {
     try {
       if (_activeDevice?.macAddress == macAddress) {
+        _userDisconnected = true;
+        _cancelReconnect();
         await _repo.disconnect();
         _activeDevice = null;
         await AndroidRfcommChannel.clearStatusNotification();
@@ -208,17 +296,49 @@ class AppController extends ChangeNotifier {
   Future<void> updateSettings(
     List<({String settingId, Map<String, dynamic> value})> entries,
   ) async {
-    if (_activeDevice == null) return;
+    final current = _activeDevice;
+    if (current == null) return;
+    if (_isReconnecting) return;
+    if (!current.isConnected) {
+      _scheduleAutoReconnect(current.macAddress);
+      return;
+    }
     try {
       _activeDevice = await _repo.setSettings(entries);
       _lastRevision = _activeDevice?.revision ?? _repo.pollRevision();
       _errorMessage = null;
       _syncAndroidNotification();
       notifyListeners();
+      if (_activeDevice != null && !_activeDevice!.isConnected) {
+        _scheduleAutoReconnect(_activeDevice!.macAddress);
+      }
     } catch (e) {
-      _errorMessage = 'Failed to apply setting: $e';
-      notifyListeners();
+      AppLogger.warn('app', 'setSettings error (checking connection): $e');
+      final latest = await _safeDeviceState();
+      if (latest == null || !latest.isConnected || _looksLikeDisconnect(e)) {
+        _markDisconnectedAndReconnect(current.macAddress);
+      } else {
+        _errorMessage = 'Failed to apply setting: $e';
+        notifyListeners();
+      }
     }
+  }
+
+  Future<DeviceStateSnapshot?> _safeDeviceState() async {
+    try {
+      return await _repo.deviceState();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _looksLikeDisconnect(Object error) {
+    final s = error.toString().toLowerCase();
+    return s.contains('disconnect') ||
+        s.contains('timed out') ||
+        s.contains('closed') ||
+        s.contains('broken pipe') ||
+        s.contains('socket');
   }
 
   Future<void> saveQuickPreset(String name) async {
@@ -295,6 +415,8 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _cancelReconnect();
     _pollTimer?.cancel();
     super.dispose();
   }

@@ -10,7 +10,7 @@ use std::{
         Arc, Mutex, Once, OnceLock, RwLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use foreign_rfcomm::{ForeignConnectionBackends, ForeignRfcommState};
@@ -50,6 +50,26 @@ fn timestamp_ms() -> u128 {
         .unwrap_or(0)
 }
 
+fn format_error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = err.to_string();
+    let mut cur = err.source();
+    while let Some(src) = cur {
+        out.push_str(": ");
+        out.push_str(&src.to_string());
+        cur = src.source();
+    }
+    out
+}
+
+fn push_log_line(line: String) {
+    if let Ok(mut buf) = log_buffer().lock() {
+        if buf.len() >= MAX_LOG_LINES {
+            buf.pop_front();
+        }
+        buf.push_back(line);
+    }
+}
+
 fn record_log(level: &str, msg: &str) {
     let line = format!("[{}][rust][{}] {}", timestamp_ms(), level, msg);
     match level {
@@ -57,11 +77,25 @@ fn record_log(level: &str, msg: &str) {
         "WARN" => log::warn!("{msg}"),
         _ => log::info!("{msg}"),
     }
-    if let Ok(mut buf) = log_buffer().lock() {
-        if buf.len() >= MAX_LOG_LINES {
-            buf.pop_front();
+    push_log_line(line);
+}
+
+struct TracingBufferWriter;
+
+impl std::io::Write for TracingBufferWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let text = String::from_utf8_lossy(buf);
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                push_log_line(format!("[{}][tracing] {}", timestamp_ms(), trimmed));
+            }
         }
-        buf.push_back(line);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -73,6 +107,14 @@ fn init_logging() {
                 .with_max_level(log::LevelFilter::Debug)
                 .with_tag("openscq30-ffi"),
         );
+
+        let _ = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_target(true)
+            .without_time()
+            .with_writer(|| TracingBufferWriter)
+            .try_init();
 
         let prev_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -393,7 +435,7 @@ pub unsafe extern "C" fn openscq30_pair(paired_device_json: *const c_char) -> *m
         let device: PairedDevice = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         with_session(|session, rt| {
             rt.block_on(session.pair(device))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format_error_chain(&e))?;
             Ok(true)
         })
     })
@@ -407,7 +449,7 @@ pub unsafe extern "C" fn openscq30_unpair(mac_address: *const c_char) -> *mut c_
         let mac = MacAddr6::from_str(&mac_str).map_err(|e| e.to_string())?;
         with_session(|session, rt| {
             rt.block_on(session.unpair(mac))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format_error_chain(&e))?;
             Ok(true)
         })
     })
@@ -480,7 +522,7 @@ pub unsafe extern "C" fn openscq30_connect(mac_address: *const c_char) -> *mut c
                         session.connect(mac).await
                     }
                 })
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format_error_chain(&e))?;
 
             let rev = state().revision.clone();
             let mut change_rx = device.watch_for_changes();
@@ -554,8 +596,15 @@ pub unsafe extern "C" fn openscq30_set_settings(entries_json: *const c_char) -> 
             .ok_or_else(|| "no active device connected".to_owned())?;
 
         with_session(|session, rt| {
-            rt.block_on(active.device.set_setting_values(pairs))
-                .map_err(|e| e.to_string())?;
+            rt.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_secs(6),
+                    active.device.set_setting_values(pairs),
+                )
+                .await
+                .map_err(|_| "timed out waiting for device response".to_owned())?
+                .map_err(|e| format_error_chain(&e))
+            })?;
             state().revision.fetch_add(1, Ordering::Relaxed);
             build_device_snapshot(active, session, rt)
         })
@@ -577,28 +626,32 @@ pub unsafe extern "C" fn openscq30_quick_preset_action(action_json: *const c_cha
         with_session(|session, rt| {
             let handler = session.quick_preset_handler();
             rt.block_on(async {
-                match req {
-                    QuickPresetRequest::Save { name } => handler
-                        .save(active.device.as_ref(), name)
-                        .await
-                        .map_err(|e| e.to_string()),
-                    QuickPresetRequest::Activate { name } => handler
-                        .activate(active.device.as_ref(), name)
-                        .await
-                        .map_err(|e| e.to_string()),
-                    QuickPresetRequest::Delete { name } => handler
-                        .delete(active.device.as_ref(), name)
-                        .await
-                        .map_err(|e| e.to_string()),
-                    QuickPresetRequest::ToggleField {
-                        name,
-                        setting_id,
-                        is_enabled,
-                    } => handler
-                        .toggle_field(active.device.as_ref(), name, setting_id, is_enabled)
-                        .await
-                        .map_err(|e| e.to_string()),
-                }
+                tokio::time::timeout(Duration::from_secs(6), async {
+                    match req {
+                        QuickPresetRequest::Save { name } => handler
+                            .save(active.device.as_ref(), name)
+                            .await
+                            .map_err(|e| e.to_string()),
+                        QuickPresetRequest::Activate { name } => handler
+                            .activate(active.device.as_ref(), name)
+                            .await
+                            .map_err(|e| e.to_string()),
+                        QuickPresetRequest::Delete { name } => handler
+                            .delete(active.device.as_ref(), name)
+                            .await
+                            .map_err(|e| e.to_string()),
+                        QuickPresetRequest::ToggleField {
+                            name,
+                            setting_id,
+                            is_enabled,
+                        } => handler
+                            .toggle_field(active.device.as_ref(), name, setting_id, is_enabled)
+                            .await
+                            .map_err(|e| e.to_string()),
+                    }
+                })
+                .await
+                .map_err(|_| "timed out waiting for device response".to_owned())?
             })?;
             state().revision.fetch_add(1, Ordering::Relaxed);
             build_device_snapshot(active, session, rt)
@@ -674,7 +727,10 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
                         *guard = Some(active);
                     }
                     state().revision.fetch_add(1, Ordering::Relaxed);
-                    *rfcomm_state.connect_status.lock().unwrap() = "connected".to_owned();
+                    *rfcomm_state
+                        .connect_status
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = "connected".to_owned();
                 }
                 Err(err) => {
                     let detail = format!("{err:?}");
@@ -682,8 +738,14 @@ pub unsafe extern "C" fn openscq30_connect_foreign_start(mac_address: *const c_c
                         "ERROR",
                         &format!("foreign RFCOMM connect failed for {mac_str}: {detail}"),
                     );
-                    *rfcomm_state.connect_error.lock().unwrap() = Some(detail);
-                    *rfcomm_state.connect_status.lock().unwrap() = "error".to_owned();
+                    *rfcomm_state
+                        .connect_error
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(detail);
+                    *rfcomm_state
+                        .connect_status
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = "error".to_owned();
                 }
             }
         });

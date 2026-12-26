@@ -1,127 +1,8 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/physics.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:m3e_core/m3e_core.dart';
-import 'package:material_ui/material_ui.dart' as m3;
-import 'package:prism_ui/prism_ui.dart' as prism;
 
-import '../state/theme_controller.dart';
-
-class AppDesignScope extends InheritedWidget {
-  const AppDesignScope({
-    super.key,
-    required this.designSystem,
-    required super.child,
-  });
-
-  final AppDesignSystem designSystem;
-
-  static AppDesignSystem of(BuildContext context) {
-    final scope = context.dependOnInheritedWidgetOfExactType<AppDesignScope>();
-    return scope?.designSystem ?? AppDesignSystem.m3e;
-  }
-
-  static bool isPrism(BuildContext context) =>
-      of(context) == AppDesignSystem.prism;
-
-  @override
-  bool updateShouldNotify(AppDesignScope oldWidget) =>
-      designSystem != oldWidget.designSystem;
-}
-
-class AppPalette {
-  const AppPalette({
-    required this.brightness,
-    required this.primary,
-    required this.onPrimary,
-    required this.primaryContainer,
-    required this.onPrimaryContainer,
-    required this.secondary,
-    required this.secondaryContainer,
-    required this.onSecondaryContainer,
-    required this.tertiary,
-    required this.surface,
-    required this.surfaceLow,
-    required this.surfaceContainer,
-    required this.surfaceHigh,
-    required this.onSurface,
-    required this.onSurfaceVariant,
-    required this.outlineVariant,
-    required this.error,
-    required this.errorContainer,
-    required this.onErrorContainer,
-  });
-
-  final Brightness brightness;
-  final Color primary;
-  final Color onPrimary;
-  final Color primaryContainer;
-  final Color onPrimaryContainer;
-  final Color secondary;
-  final Color secondaryContainer;
-  final Color onSecondaryContainer;
-  final Color tertiary;
-  final Color surface;
-  final Color surfaceLow;
-  final Color surfaceContainer;
-  final Color surfaceHigh;
-  final Color onSurface;
-  final Color onSurfaceVariant;
-  final Color outlineVariant;
-  final Color error;
-  final Color errorContainer;
-  final Color onErrorContainer;
-
-  bool get isDark => brightness == Brightness.dark;
-
-  static AppPalette of(BuildContext context) {
-    if (AppDesignScope.isPrism(context)) {
-      final cs = prism.Theme.of(context).colorScheme;
-      return AppPalette(
-        brightness: cs.brightness,
-        primary: cs.primary,
-        onPrimary: cs.onPrimary,
-        primaryContainer: cs.primaryContainer,
-        onPrimaryContainer: cs.onPrimaryContainer,
-        secondary: cs.secondary,
-        secondaryContainer: cs.secondaryContainer,
-        onSecondaryContainer: cs.onSecondaryContainer,
-        tertiary: cs.tertiary,
-        surface: cs.surface,
-        surfaceLow: cs.surfaceContainerLow,
-        surfaceContainer: cs.surfaceContainer,
-        surfaceHigh: cs.surfaceContainerHigh,
-        onSurface: cs.onSurface,
-        onSurfaceVariant: cs.onSurfaceVariant,
-        outlineVariant: cs.outlineVariant,
-        error: cs.error,
-        errorContainer: cs.errorContainer,
-        onErrorContainer: cs.onErrorContainer,
-      );
-    }
-    final cs = m3.Theme.of(context).colorScheme;
-    return AppPalette(
-      brightness: cs.brightness,
-      primary: cs.primary,
-      onPrimary: cs.onPrimary,
-      primaryContainer: cs.primaryContainer,
-      onPrimaryContainer: cs.onPrimaryContainer,
-      secondary: cs.secondary,
-      secondaryContainer: cs.secondaryContainer,
-      onSecondaryContainer: cs.onSecondaryContainer,
-      tertiary: cs.tertiary,
-      surface: cs.surface,
-      surfaceLow: cs.surfaceContainerLow,
-      surfaceContainer: cs.surfaceContainer,
-      surfaceHigh: cs.surfaceContainerHigh,
-      onSurface: cs.onSurface,
-      onSurfaceVariant: cs.onSurfaceVariant,
-      outlineVariant: cs.outlineVariant,
-      error: cs.error,
-      errorContainer: cs.errorContainer,
-      onErrorContainer: cs.onErrorContainer,
-    );
-  }
-}
-
+/// Section header using Material 3 labelLarge typography.
 class AppSectionHeader extends StatelessWidget {
   const AppSectionHeader({
     super.key,
@@ -136,9 +17,10 @@ class AppSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+      padding: const EdgeInsets.fromLTRB(6, 20, 4, 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -148,11 +30,10 @@ class AppSectionHeader extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: TextStyle(
-                    fontSize: 15,
+                  style: tt.labelMedium?.copyWith(
+                    color: cs.onSurfaceVariant,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                    color: p.onSurface,
+                    letterSpacing: 0.6,
                   ),
                 ),
                 if (subtitle != null)
@@ -160,9 +41,8 @@ class AppSectionHeader extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       subtitle!,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: p.onSurfaceVariant,
+                      style: tt.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant.withValues(alpha: 0.8),
                       ),
                     ),
                   ),
@@ -176,54 +56,40 @@ class AppSectionHeader extends StatelessWidget {
   }
 }
 
+/// Material 3 Expressive card powered by [M3ESegmentedItem].
 class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.onTap,
-    this.accent = false,
+    this.selected = false,
+    this.radius = 24,
   });
 
   final Widget child;
   final EdgeInsets padding;
   final VoidCallback? onTap;
-  final bool accent;
+  final bool selected;
+  final double radius;
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    if (AppDesignScope.isPrism(context)) {
-      return prism.Card(
-        inert: onTap == null,
-        onPressed: onTap,
-        radius: 22,
-        fill: accent ? p.primaryContainer : p.surfaceContainer,
-        padding: padding,
-        child: child,
-      );
-    }
-
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(24),
-    );
-    return m3.Material(
-      color: accent ? p.primaryContainer : p.surfaceContainer,
-      shape: shape,
-      clipBehavior: Clip.antiAlias,
-      child: onTap != null
-          ? m3.InkWell(
-              onTap: onTap,
-              child: Padding(padding: padding, child: child),
-            )
-          : Padding(padding: padding, child: child),
+    final cs = Theme.of(context).colorScheme;
+    return M3ESegmentedColumn(
+      outerRadius: radius,
+      innerRadius: radius,
+      color: cs.surfaceContainer,
+      selectedColor: cs.secondaryContainer,
+      isSelected: (_) => selected,
+      padding: padding,
+      onTap: onTap != null ? (_) => onTap!() : null,
+      children: [child],
     );
   }
 }
 
-/// Renders a vertical group of rows using `M3ESegmentedColumn` in M3E mode
-/// (expressive outer/inner corner radii) and an iOS-style grouped `prism.Card`
-/// in Prism UI mode.
+/// Material 3 Expressive segmented grouped list powered by [M3ESegmentedColumn].
 class AppGroupedColumn extends StatelessWidget {
   const AppGroupedColumn({super.key, required this.children});
 
@@ -232,46 +98,48 @@ class AppGroupedColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (children.isEmpty) return const SizedBox.shrink();
-    final p = AppPalette.of(context);
-
-    if (AppDesignScope.isPrism(context)) {
-      return prism.Card(
-        inert: true,
-        radius: 20,
-        fill: p.surfaceContainer,
-        padding: EdgeInsets.zero,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < children.length; i++) ...[
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: children[i],
-              ),
-              if (i < children.length - 1)
-                Container(
-                  height: 0.6,
-                  margin: const EdgeInsets.only(left: 16),
-                  color: p.outlineVariant.withValues(alpha: 0.5),
-                ),
-            ],
-          ],
-        ),
-      );
-    }
-
+    final cs = Theme.of(context).colorScheme;
     return M3ESegmentedColumn(
-      outerRadius: 22,
+      outerRadius: 24,
       innerRadius: 6,
       gap: 3,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      color: p.surfaceContainer,
+      color: cs.surfaceContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       children: children,
     );
   }
 }
 
+class AppIconBadge extends StatelessWidget {
+  const AppIconBadge({
+    super.key,
+    required this.icon,
+    this.color,
+    this.backgroundColor,
+    this.size = 38,
+    this.shape = Shapes.square,
+  });
+
+  final IconData icon;
+  final Color? color;
+  final Color? backgroundColor;
+  final double size;
+  final Shapes shape;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return M3EContainer(
+      shape,
+      width: size,
+      height: size,
+      color: backgroundColor ?? cs.primaryContainer,
+      child: Icon(icon, size: size * 0.5, color: color ?? cs.onPrimaryContainer),
+    );
+  }
+}
+
+/// Full-width Material 3 Expressive segmented selector powered by [M3ESegmentedRow].
 class AppSegmentedSwitch<T> extends StatelessWidget {
   const AppSegmentedSwitch({
     super.key,
@@ -286,76 +154,48 @@ class AppSegmentedSwitch<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    if (AppDesignScope.isPrism(context)) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: prism.SegmentedControl<T>(
-          segments: [for (final s in segments) (s.value, s.label)],
-          value: value,
-          onChanged: onChanged,
-        ),
-      );
-    }
-
-    // M3E expressive connected pill switcher with smooth container morphing
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: p.surfaceHigh,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: [
-          for (final s in segments)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => onChanged(s.value),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  padding:
-                      const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-                  decoration: BoxDecoration(
-                    color: s.value == value ? p.primary : m3.Colors.transparent,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (s.icon != null) ...[
-                        Icon(
-                          s.icon,
-                          size: 16,
-                          color: s.value == value
-                              ? p.onPrimary
-                              : p.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      Flexible(
-                        child: Text(
-                          s.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: s.value == value
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: s.value == value
-                                ? p.onPrimary
-                                : p.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ],
+    if (segments.isEmpty) return const SizedBox.shrink();
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return M3ESegmentedRow(
+      outerRadius: 16,
+      innerRadius: 6,
+      gap: 3,
+      selectedRadius: 16,
+      pressedScale: 0.96,
+      color: cs.surfaceContainerHigh,
+      selectedColor: cs.primary,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      isSelected: (i) => segments[i].value == value,
+      onTap: (i) => onChanged(segments[i].value),
+      children: [
+        for (final s in segments)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (s.icon != null) ...[
+                Icon(
+                  s.icon,
+                  size: 16,
+                  color: s.value == value ? cs.onPrimary : cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  s.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: tt.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: s.value == value ? cs.onPrimary : cs.onSurface,
                   ),
                 ),
               ),
-            ),
-        ],
-      ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -371,14 +211,25 @@ class AppSwitch extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
 
   @override
-  Widget build(BuildContext context) {
-    if (AppDesignScope.isPrism(context)) {
-      return prism.Switch(value: value, onChanged: onChanged);
-    }
-    return m3.Switch(value: value, onChanged: onChanged);
-  }
+  Widget build(BuildContext context) =>
+      Switch(value: value, onChanged: onChanged);
 }
 
+/// Shared Material 3 Expressive slider colors bound to the active [ColorScheme].
+M3ESliderColors appSliderColors(ColorScheme cs) => M3ESliderColors(
+      thumbColor: cs.primary,
+      disabledThumbColor: cs.onSurface.withValues(alpha: 0.38),
+      activeTrackColor: cs.primary,
+      inactiveTrackColor: cs.surfaceContainerHighest,
+      disabledActiveTrackColor: cs.onSurface.withValues(alpha: 0.38),
+      disabledInactiveTrackColor: cs.onSurface.withValues(alpha: 0.12),
+      activeTickColor: cs.onPrimary.withValues(alpha: 0.6),
+      inactiveTickColor: cs.onSurfaceVariant.withValues(alpha: 0.4),
+      disabledActiveTickColor: cs.onSurface.withValues(alpha: 0.2),
+      disabledInactiveTickColor: cs.onSurface.withValues(alpha: 0.2),
+    );
+
+/// Material 3 Expressive slider powered by [M3ESlider].
 class AppSlider extends StatelessWidget {
   const AppSlider({
     super.key,
@@ -401,24 +252,20 @@ class AppSlider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final clamped = value.clamp(min, max);
-    if (AppDesignScope.isPrism(context)) {
-      return prism.Slider(
-        value: clamped,
-        min: min,
-        max: max,
-        divisions: divisions,
-        label: label,
-        onChanged: onChanged,
-        onChangeEnd: onChangeEnd,
-      );
-    }
+    final cs = Theme.of(context).colorScheme;
     return M3ESlider(
-      value: clamped,
+      value: value.clamp(min, max),
       min: min,
       max: max,
       divisions: divisions,
       label: label,
+      decoration: M3ESliderDecoration(
+        trackHeight: 10,
+        trackCornerRadius: 99,
+        thumbWidth: 5,
+        thumbHeight: 26,
+        colors: appSliderColors(cs),
+      ),
       onChanged: onChanged,
       onChangeEnd: onChangeEnd,
     );
@@ -441,32 +288,23 @@ class AppChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (AppDesignScope.isPrism(context)) {
-      return prism.Chip(
-        label: label,
-        selected: selected,
-        onPressed: onPressed,
-        onDeleted: onDeleted,
-      );
-    }
     if (onDeleted != null) {
-      return m3.InputChip(
+      return InputChip(
         label: Text(label),
         selected: selected,
         onPressed: onPressed,
         onDeleted: onDeleted,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       );
     }
-    return m3.ChoiceChip(
+    return FilterChip(
       label: Text(label),
       selected: selected,
       onSelected: (_) => onPressed(),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     );
   }
 }
 
+/// Material 3 Expressive button powered by [M3EButton].
 class AppButton extends StatelessWidget {
   const AppButton({
     super.key,
@@ -474,101 +312,39 @@ class AppButton extends StatelessWidget {
     required this.onPressed,
     this.icon,
     this.primary = true,
-    this.destructive = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
   final bool primary;
-  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    if (AppDesignScope.isPrism(context)) {
-      return prism.Card(
-        onPressed: onPressed,
-        isSelected: primary && !destructive,
-        fillsSelection: primary && !destructive,
-        isError: destructive,
-        fill: primary || destructive ? null : p.surfaceHigh,
-        radius: 14,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 16,
-                color: destructive
-                    ? p.onErrorContainer
-                    : primary
-                        ? p.onPrimary
-                        : p.primary,
-              ),
-              const SizedBox(width: 6),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: destructive
-                    ? p.onErrorContainer
-                    : primary
-                        ? p.onPrimary
-                        : p.onSurface,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final child = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (icon != null) ...[
-          Icon(icon, size: 17),
-          const SizedBox(width: 6),
-        ],
-        Text(label),
-      ],
-    );
-
-    if (destructive) {
-      return m3.FilledButton.tonal(
-        onPressed: onPressed,
-        style: m3.FilledButton.styleFrom(
-          backgroundColor: p.errorContainer,
-          foregroundColor: p.onErrorContainer,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        ),
-        child: child,
-      );
-    }
-    if (primary) {
-      return m3.FilledButton(
-        onPressed: onPressed,
-        style: m3.FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        ),
-        child: child,
-      );
-    }
-    return m3.FilledButton.tonal(
+    final cs = Theme.of(context).colorScheme;
+    return M3EButton(
       onPressed: onPressed,
-      style: m3.FilledButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      style: primary ? M3EButtonStyle.filled : M3EButtonStyle.tonal,
+      size: M3EButtonSize.sm,
+      decoration: M3EButtonDecoration.styleFrom(
+        backgroundColor: primary ? cs.primary : cs.surfaceContainerHigh,
+        foregroundColor: primary ? cs.onPrimary : cs.onSurface,
       ),
-      child: child,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 17),
+            const SizedBox(width: 6),
+          ],
+          Text(label),
+        ],
+      ),
     );
   }
 }
 
+/// Material 3 Expressive list row powered by [M3EListItem].
 class AppRow extends StatelessWidget {
   const AppRow({
     super.key,
@@ -587,113 +363,339 @@ class AppRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    final row = Row(
-      children: [
-        if (leading != null) ...[
-          leading!,
-          const SizedBox(width: 12),
-        ],
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: p.onSurface,
-                ),
-              ),
-              if (subtitle != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    subtitle!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: p.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (trailing != null) ...[
-          const SizedBox(width: 12),
-          trailing!,
-        ],
-      ],
+    final item = M3EListItem(
+      leading: leading,
+      headline: Text(title),
+      supportingText: subtitle != null ? Text(subtitle!) : null,
+      trailing: trailing,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     );
-
-    if (onTap == null) return row;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    if (onTap == null) return item;
+    return InkWell(
       onTap: onTap,
-      child: row,
+      borderRadius: BorderRadius.circular(14),
+      child: item,
     );
   }
 }
 
-/// Shows a bottom sheet / dialog that works identically under both MaterialApp
-/// (M3E) and PrismApp (Prism UI) without depending on MaterialLocalizations.
+class AppTextField extends StatelessWidget {
+  const AppTextField({
+    super.key,
+    required this.controller,
+    this.hintText,
+    this.maxLines = 1,
+    this.autofocus = false,
+    this.monospace = false,
+    this.onChanged,
+  });
+
+  final TextEditingController controller;
+  final String? hintText;
+  final int maxLines;
+  final bool autofocus;
+  final bool monospace;
+  final ValueChanged<String>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return TextField(
+      controller: controller,
+      autofocus: autofocus,
+      maxLines: maxLines,
+      onChanged: onChanged,
+      style: TextStyle(
+        fontSize: monospace ? 12 : 14,
+        fontFamily: monospace ? 'monospace' : null,
+      ),
+      decoration: InputDecoration(
+        hintText: hintText,
+        filled: true,
+        fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.6),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide.none,
+        ),
+      ),
+    );
+  }
+}
+
+/// Material 3 Expressive anchored dropdown menu powered by [M3EMenuAnchor],
+/// opening right-aligned under the trigger's trailing value.
+class AppDropdownTrigger<T> extends StatelessWidget {
+  const AppDropdownTrigger({
+    super.key,
+    required this.items,
+    required this.selected,
+    required this.onSelected,
+    required this.child,
+  });
+
+  final List<({T value, String label})> items;
+  final T selected;
+  final ValueChanged<T> onSelected;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return M3EMenuAnchor(
+      menuChildren: [
+        for (final item in items)
+          M3EMenuItemButton(
+            onPressed: () => onSelected(item.value),
+            trailingIcon: item.value == selected
+                ? Icon(Icons.check_rounded, size: 18, color: cs.primary)
+                : null,
+            child: Text(
+              item.label,
+              style: TextStyle(
+                color: item.value == selected ? cs.primary : cs.onSurface,
+                fontWeight:
+                    item.value == selected ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+          ),
+      ],
+      builder: (ctx, controller, child) => InkWell(
+        onTap: () {
+          if (controller.isOpen) {
+            controller.close();
+          } else {
+            final box = ctx.findRenderObject() as RenderBox?;
+            final pos = box != null
+                ? Offset(box.size.width, box.size.height)
+                : null;
+            controller.open(position: pos);
+          }
+        },
+        borderRadius: BorderRadius.circular(14),
+        child: child,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Maps a Soundcore setting ID to an appropriate Material rounded icon.
+IconData iconForSettingId(String id) {
+  final k = id.toLowerCase();
+  if (k.contains('wind')) return Icons.air_rounded;
+  if (k.contains('gaming') || k.contains('game')) {
+    return Icons.sports_esports_rounded;
+  }
+  if (k.contains('wear') || k.contains('ear')) return Icons.hearing_rounded;
+  if (k.contains('touch') || k.contains('button') || k.contains('lock')) {
+    return Icons.touch_app_rounded;
+  }
+  if (k.contains('tone') || k.contains('prompt') || k.contains('voice')) {
+    return Icons.notifications_active_rounded;
+  }
+  if (k.contains('bass') ||
+      k.contains('spatial') ||
+      k.contains('3d') ||
+      k.contains('ldac')) {
+    return Icons.graphic_eq_rounded;
+  }
+  if (k.contains('multi') || k.contains('dual') || k.contains('bluetooth')) {
+    return Icons.devices_rounded;
+  }
+  if (k.contains('power') || k.contains('sleep') || k.contains('auto')) {
+    return Icons.bedtime_rounded;
+  }
+  if (k.contains('volume') || k.contains('limiter') || k.contains('hearing')) {
+    return Icons.volume_up_rounded;
+  }
+  if (k.contains('light') || k.contains('led') || k.contains('color')) {
+    return Icons.light_mode_rounded;
+  }
+  return Icons.tune_rounded;
+}
+
+/// Renders the bundled Soundcore product photo for [modelCode] (e.g.
+/// `SoundcoreA3947`), falling back to a headphones icon if unavailable.
+class DeviceImage extends StatelessWidget {
+  const DeviceImage({
+    super.key,
+    required this.modelCode,
+    required this.size,
+  });
+
+  final String modelCode;
+  final double size;
+
+  static const _assets = <String, String>{
+    'a3004': 'webp',
+    'a3005': 'webp',
+    'a3027': 'webp',
+    'a3028': 'webp',
+    'a3029': 'webp',
+    'a3033': 'webp',
+    'a3035': 'webp',
+    'a3040': 'webp',
+    'a3062': 'webp',
+    'a3116': 'webp',
+    'a3330': 'webp',
+    'a3388': 'webp',
+    'a3876': 'png',
+    'a3909': 'webp',
+    'a3926': 'webp',
+    'a3930': 'webp',
+    'a3931': 'webp',
+    'a3933': 'webp',
+    'a3935': 'webp',
+    'a3936': 'webp',
+    'a3939': 'webp',
+    'a3944': 'webp',
+    'a3945': 'webp',
+    'a3947': 'webp',
+    'a3948': 'webp',
+    'a3949': 'webp',
+    'a3951': 'webp',
+    'a3952': 'png',
+    'a3953': 'webp',
+    'a3954': 'webp',
+    'a3955': 'webp',
+    'a3957': 'webp',
+    'a3959': 'webp',
+    'a3968': 'webp',
+    'd1101': 'webp',
+    'd1202': 'png',
+    'd1202c': 'png',
+    'd1301': 'webp',
+    'd1402': 'png',
+  };
+
+  static String? assetPathFor(String modelCode) {
+    var code = modelCode
+        .replaceFirst(RegExp(r'^soundcore', caseSensitive: false), '')
+        .toLowerCase();
+    if (code == 'd1202') code = 'd1202c';
+    final ext = _assets[code];
+    return ext != null ? 'assets/devices/$code.$ext' : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final path = assetPathFor(modelCode);
+    Widget fallback() => M3EContainer(
+          Shapes.l4LeafClover,
+          width: size,
+          height: size,
+          color: cs.primaryContainer,
+          child: Icon(
+            Icons.headphones_rounded,
+            size: size * 0.46,
+            color: cs.onPrimaryContainer,
+          ),
+        );
+
+    if (path == null) return fallback();
+    return Image.asset(
+      path,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => fallback(),
+    );
+  }
+}
+
+/// Tactile M3E spring bounce driven by [SpringSimulation] on press/release
+/// or whenever [triggerKey] changes.
+class AppSpringBounce extends StatefulWidget {
+  const AppSpringBounce({
+    super.key,
+    required this.child,
+    this.triggerKey,
+    this.spring = Springs.expressiveFastSpatial,
+    this.pressScale = 0.92,
+  });
+
+  final Widget child;
+  final Object? triggerKey;
+  final SpringDescription spring;
+  final double pressScale;
+
+  @override
+  State<AppSpringBounce> createState() => _AppSpringBounceState();
+}
+
+class _AppSpringBounceState extends State<AppSpringBounce>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl =
+      AnimationController.unbounded(vsync: this, value: 1.0);
+
+  @override
+  void didUpdateWidget(covariant AppSpringBounce oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.triggerKey != oldWidget.triggerKey) {
+      _ctrl.animateWith(SpringSimulation(widget.spring, 0.86, 1.0, 2.2));
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _press() => _ctrl.animateWith(
+        SpringSimulation(widget.spring, _ctrl.value, widget.pressScale, 0),
+      );
+
+  void _release() => _ctrl.animateWith(
+        SpringSimulation(widget.spring, _ctrl.value, 1.0, 1.8),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _press(),
+      onPointerUp: (_) => _release(),
+      onPointerCancel: (_) => _release(),
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, child) => Transform.scale(
+          scale: _ctrl.value.clamp(0.75, 1.25),
+          child: child,
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Presents a Material 3 Expressive modal bottom sheet powered by
+/// [showM3EModalBottomSheet].
 Future<T?> showAppSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
 }) {
-  final p = AppPalette.of(context);
-  return showGeneralDialog<T>(
+  return showM3EModalBottomSheet<T>(
     context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Dismiss',
-    barrierColor: const Color(0x88000000),
-    transitionDuration: const Duration(milliseconds: 240),
-    pageBuilder: (ctx, _, _) => Align(
-      alignment: Alignment.bottomCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 620),
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 24, 12, 12),
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-          decoration: BoxDecoration(
-            color: p.surfaceLow,
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(
-              color: p.outlineVariant.withValues(alpha: 0.35),
-            ),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 38,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: p.outlineVariant,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                ),
-                Flexible(child: builder(ctx)),
-              ],
-            ),
-          ),
+    showDragHandle: true,
+    constraints: const BoxConstraints(maxWidth: 560),
+    builder: (ctx) => ScrollConfiguration(
+      behavior: ScrollConfiguration.of(ctx).copyWith(scrollbars: false),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          20 + MediaQuery.viewInsetsOf(ctx).bottom,
+        ),
+        child: SafeArea(
+          top: false,
+          child: builder(ctx),
         ),
       ),
     ),
-    transitionBuilder: (ctx, anim, _, child) {
-      final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
-      return SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(0, 0.2),
-          end: Offset.zero,
-        ).animate(curved),
-        child: FadeTransition(opacity: curved, child: child),
-      );
-    },
   );
 }

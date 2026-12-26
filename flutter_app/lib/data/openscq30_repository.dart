@@ -202,6 +202,7 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
 
   StreamSubscription<Map<Object?, Object?>>? _androidRxSub;
   Timer? _androidTxTimer;
+  bool _drainingOutbound = false;
 
   @override
   bool get isNativeBackend => true;
@@ -302,19 +303,29 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
       throw StateError('Bluetooth permission denied');
     }
 
-    _androidRxSub = AndroidRfcommChannel.inboundEvents.listen((event) {
-      final type = event['type'] as String?;
-      if (type == 'data') {
-        final rawBytes = event['bytes'];
-        if (rawBytes is Uint8List) {
-          _callWithString(_rfcommPushInbound, jsonEncode(rawBytes.toList()));
-        } else if (rawBytes is List) {
-          _callWithString(_rfcommPushInbound, jsonEncode(rawBytes));
+    _androidRxSub = AndroidRfcommChannel.inboundEvents.listen(
+      (event) {
+        try {
+          final type = event['type'] as String?;
+          if (type == 'data') {
+            final rawBytes = event['bytes'];
+            if (rawBytes is Uint8List) {
+              _callWithString(_rfcommPushInbound, jsonEncode(rawBytes.toList()));
+            } else if (rawBytes is List) {
+              _callWithString(_rfcommPushInbound, jsonEncode(rawBytes));
+            }
+          } else if (type == 'disconnected') {
+            _safeNotifyDisconnected();
+          }
+        } catch (e) {
+          AppLogger.warn('rfcomm', 'Inbound event error ignored: $e');
         }
-      } else if (type == 'disconnected') {
-        _unwrap(_rfcommNotifyDisconnected());
-      }
-    });
+      },
+      onError: (Object e) {
+        AppLogger.warn('rfcomm', 'Inbound stream error: $e');
+        _safeNotifyDisconnected();
+      },
+    );
 
     _callWithString(_connectForeignStart, macAddress);
     _startOutboundPump();
@@ -370,19 +381,38 @@ class FfiOpenSCQ30Repository implements OpenSCQ30Repository {
     );
   }
 
-  Future<void> _drainOutboundOnce() async {
-    final res = _unwrap(_rfcommDrainOutbound()) as Map<String, dynamic>;
-    final packets = (res['packets'] as List<dynamic>? ?? const []);
-    for (final pkt in packets) {
-      final bytes = Uint8List.fromList((pkt as List<dynamic>).cast<int>());
-      try {
-        await AndroidRfcommChannel.writePacket(bytes);
-      } catch (_) {
-        _unwrap(_rfcommNotifyDisconnected());
-      }
+  void _safeNotifyDisconnected() {
+    try {
+      _unwrap(_rfcommNotifyDisconnected());
+    } catch (e) {
+      AppLogger.warn('rfcomm', 'notifyDisconnected failed: $e');
     }
-    if (res['closeRequested'] == true) {
-      await _stopAndroidPump();
+  }
+
+  Future<void> _drainOutboundOnce() async {
+    if (_drainingOutbound) return;
+    _drainingOutbound = true;
+    try {
+      final res = _unwrap(_rfcommDrainOutbound()) as Map<String, dynamic>;
+      final packets = (res['packets'] as List<dynamic>? ?? const []);
+      for (final pkt in packets) {
+        final bytes = Uint8List.fromList((pkt as List<dynamic>).cast<int>());
+        try {
+          await AndroidRfcommChannel.writePacket(bytes);
+        } catch (e) {
+          AppLogger.warn('rfcomm', 'Write failed (device likely disconnected): $e');
+          _safeNotifyDisconnected();
+          await _stopAndroidPump();
+          return;
+        }
+      }
+      if (res['closeRequested'] == true) {
+        await _stopAndroidPump();
+      }
+    } catch (e) {
+      AppLogger.warn('rfcomm', 'Outbound drain error: $e');
+    } finally {
+      _drainingOutbound = false;
     }
   }
 
@@ -449,13 +479,7 @@ class DemoFallbackRepository implements OpenSCQ30Repository {
   int _revision = 1;
   String? _connectedMac;
 
-  final List<PairedDevice> _paired = [
-    const PairedDevice(
-      macAddress: '00:11:22:33:44:55',
-      model: 'SoundcoreA3947',
-      isDemo: true,
-    ),
-  ];
+  final List<PairedDevice> _paired = [];
 
   String _ambientMode = 'noiseCanceling';
   String _ancMode = 'manual';
@@ -646,7 +670,18 @@ class DemoFallbackRepository implements OpenSCQ30Repository {
           if (v is String && v.trim().isNotEmpty) {
             try {
               final parsed = jsonDecode(v);
-              if (parsed is Map<String, dynamic>) {
+              if (parsed is List) {
+                for (final item in parsed) {
+                  if (item is Map &&
+                      item['name'] is String &&
+                      item['volumeAdjustments'] is List) {
+                    _customEqProfiles[item['name'] as String] =
+                        (item['volumeAdjustments'] as List)
+                            .map((n) => ((n as num).toDouble() * 10).round())
+                            .toList();
+                  }
+                }
+              } else if (parsed is Map<String, dynamic>) {
                 for (final entry in parsed.entries) {
                   if (entry.value is List) {
                     _customEqProfiles[entry.key] = (entry.value as List)

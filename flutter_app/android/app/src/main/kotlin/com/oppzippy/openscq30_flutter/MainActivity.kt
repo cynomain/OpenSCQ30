@@ -216,14 +216,19 @@ class MainActivity : FlutterActivity() {
             } catch (_: IOException) {
                 // Socket closed or disconnected
             } finally {
-                if (activeSocket === socket) {
+                val wasActive = activeSocket === socket
+                if (wasActive) {
                     activeSocket = null
                 }
                 try {
                     socket.close()
                 } catch (_: IOException) {}
-                mainHandler.post {
-                    eventSink?.success(mapOf("type" to "disconnected"))
+                // Only notify Dart if this was still the active socket; prevents
+                // a closing old socket from killing a newly reconnected session.
+                if (wasActive) {
+                    mainHandler.post {
+                        eventSink?.success(mapOf("type" to "disconnected"))
+                    }
                 }
             }
         }

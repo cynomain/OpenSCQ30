@@ -1,7 +1,7 @@
 use std::{
     collections::{HashSet, VecDeque},
     panic::Location,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use async_trait::async_trait;
@@ -16,6 +16,10 @@ use openscq30_lib::{
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
+
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Pending RFCOMM socket open request waiting for Android Kotlin to open the
 /// BluetoothSocket and signal readiness.
@@ -67,18 +71,18 @@ impl Default for ForeignRfcommState {
 
 impl ForeignRfcommState {
     pub fn reset_for_connect(&self) {
-        *self.pending_open.lock().unwrap() = None;
-        *self.inbound_tx.lock().unwrap() = None;
-        self.early_inbound.lock().unwrap().clear();
-        self.outbound_queue.lock().unwrap().clear();
-        *self.status_tx.lock().unwrap() = None;
-        *self.connect_status.lock().unwrap() = "connecting".to_owned();
-        *self.connect_error.lock().unwrap() = None;
-        *self.close_requested.lock().unwrap() = false;
+        *lock_unpoisoned(&self.pending_open) = None;
+        *lock_unpoisoned(&self.inbound_tx) = None;
+        lock_unpoisoned(&self.early_inbound).clear();
+        lock_unpoisoned(&self.outbound_queue).clear();
+        *lock_unpoisoned(&self.status_tx) = None;
+        *lock_unpoisoned(&self.connect_status) = "connecting".to_owned();
+        *lock_unpoisoned(&self.connect_error) = None;
+        *lock_unpoisoned(&self.close_requested) = false;
     }
 
     pub fn poll(&self) -> ForeignConnectPoll {
-        let pending = self.pending_open.lock().unwrap();
+        let pending = lock_unpoisoned(&self.pending_open);
         if let Some(p) = pending.as_ref() {
             let (constant_uuid, needs_dynamic_uuid) = match p.strategy {
                 RfcommServiceSelectionStrategy::Constant(u) => (Some(u.to_string()), false),
@@ -93,16 +97,16 @@ impl ForeignRfcommState {
             };
         }
         ForeignConnectPoll {
-            status: self.connect_status.lock().unwrap().clone(),
+            status: lock_unpoisoned(&self.connect_status).clone(),
             mac_address: None,
             constant_uuid: None,
             needs_dynamic_uuid: false,
-            error: self.connect_error.lock().unwrap().clone(),
+            error: lock_unpoisoned(&self.connect_error).clone(),
         }
     }
 
     pub fn select_dynamic_uuid(&self, uuids: Vec<Uuid>) -> Result<Uuid, String> {
-        let pending = self.pending_open.lock().unwrap();
+        let pending = lock_unpoisoned(&self.pending_open);
         let Some(p) = pending.as_ref() else {
             return Err("no pending RFCOMM socket request".to_owned());
         };
@@ -116,7 +120,7 @@ impl ForeignRfcommState {
     }
 
     pub fn complete_socket_open(&self, ok: bool, error: Option<String>) -> Result<(), String> {
-        let mut pending = self.pending_open.lock().unwrap();
+        let mut pending = lock_unpoisoned(&self.pending_open);
         let Some(mut req) = pending.take() else {
             return Err("no pending RFCOMM socket request".to_owned());
         };
@@ -132,26 +136,40 @@ impl ForeignRfcommState {
     }
 
     pub fn push_inbound(&self, bytes: Vec<u8>) -> Result<(), String> {
-        let guard = self.inbound_tx.lock().unwrap();
+        let mut guard = lock_unpoisoned(&self.inbound_tx);
         if let Some(tx) = guard.as_ref() {
-            tx.try_send(bytes)
-                .map_err(|e| format!("inbound queue error: {e}"))?;
-        } else {
-            self.early_inbound.lock().unwrap().push_back(bytes);
+            if let Err(mpsc::error::TrySendError::Closed(_)) = tx.try_send(bytes) {
+                // Device disconnected and dropped its reader; clear stale sender without throwing.
+                *guard = None;
+            }
+        } else if lock_unpoisoned(&self.connect_status).as_str() == "connecting" {
+            let mut early = lock_unpoisoned(&self.early_inbound);
+            if early.len() < 100 {
+                early.push_back(bytes);
+            }
         }
         Ok(())
     }
 
     pub fn drain_outbound(&self) -> (Vec<Vec<u8>>, bool) {
-        let packets = self.outbound_queue.lock().unwrap().drain(..).collect();
-        let should_close = *self.close_requested.lock().unwrap();
+        let packets = lock_unpoisoned(&self.outbound_queue).drain(..).collect();
+        let should_close = *lock_unpoisoned(&self.close_requested);
         (packets, should_close)
     }
 
     pub fn notify_disconnected(&self) {
-        if let Some(tx) = self.status_tx.lock().unwrap().as_ref() {
+        // Drop inbound sender so openscq30-lib's packet reader terminates cleanly.
+        *lock_unpoisoned(&self.inbound_tx) = None;
+        lock_unpoisoned(&self.outbound_queue).clear();
+        if let Some(tx) = lock_unpoisoned(&self.status_tx).as_ref() {
             tx.send_replace(ConnectionStatus::Disconnected);
         }
+    }
+
+    pub fn is_disconnected(&self) -> bool {
+        lock_unpoisoned(&self.status_tx)
+            .as_ref()
+            .is_some_and(|tx| *tx.borrow() == ConnectionStatus::Disconnected)
     }
 }
 
@@ -188,7 +206,7 @@ impl RfcommBackend for ForeignRfcommBackend {
     ) -> connection::Result<Arc<dyn RfcommConnection + Send + Sync>> {
         let (tx, rx) = oneshot::channel();
         {
-            let mut pending = self.state.pending_open.lock().unwrap();
+            let mut pending = lock_unpoisoned(&self.state.pending_open);
             *pending = Some(PendingSocketOpen {
                 mac_address,
                 strategy: service_selection_strategy,
@@ -208,7 +226,7 @@ impl RfcommBackend for ForeignRfcommBackend {
         }
 
         let (status_tx, _) = watch::channel(ConnectionStatus::Connected);
-        *self.state.status_tx.lock().unwrap() = Some(status_tx);
+        *lock_unpoisoned(&self.state.status_tx) = Some(status_tx);
 
         Ok(Arc::new(ForeignRfcommConnection {
             state: self.state.clone(),
@@ -222,36 +240,36 @@ struct ForeignRfcommConnection {
 
 impl Drop for ForeignRfcommConnection {
     fn drop(&mut self) {
-        *self.state.close_requested.lock().unwrap() = true;
-        if let Some(tx) = self.state.status_tx.lock().unwrap().as_ref() {
-            tx.send_replace(ConnectionStatus::Disconnected);
-        }
+        *lock_unpoisoned(&self.state.close_requested) = true;
+        self.state.notify_disconnected();
     }
 }
 
 #[async_trait]
 impl RfcommConnection for ForeignRfcommConnection {
     async fn write(&self, data: &[u8]) -> connection::Result<()> {
-        self.state
-            .outbound_queue
-            .lock()
-            .unwrap()
-            .push_back(data.to_vec());
+        if self.state.is_disconnected() {
+            return Err(connection::Error::Other {
+                source: "RFCOMM connection disconnected".into(),
+                location: Location::caller(),
+            });
+        }
+        lock_unpoisoned(&self.state.outbound_queue).push_back(data.to_vec());
         Ok(())
     }
 
     fn read_channel(&self) -> mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = mpsc::channel(100);
-        let mut early = self.state.early_inbound.lock().unwrap();
+        let mut early = lock_unpoisoned(&self.state.early_inbound);
         while let Some(pkt) = early.pop_front() {
             let _ = tx.try_send(pkt);
         }
-        *self.state.inbound_tx.lock().unwrap() = Some(tx);
+        *lock_unpoisoned(&self.state.inbound_tx) = Some(tx);
         rx
     }
 
     fn connection_status(&self) -> watch::Receiver<ConnectionStatus> {
-        let guard = self.state.status_tx.lock().unwrap();
+        let guard = lock_unpoisoned(&self.state.status_tx);
         if let Some(tx) = guard.as_ref() {
             tx.subscribe()
         } else {

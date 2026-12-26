@@ -1,50 +1,52 @@
-import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-enum AppDesignSystem { m3e, prism }
 
 enum AppThemeMode { system, light, dark }
 
 class ThemeController extends ChangeNotifier {
-  static const _kDesignSystem = 'design_system';
   static const _kThemeMode = 'theme_mode';
   static const _kDynamicColor = 'use_dynamic_color';
   static const _kSeedColor = 'seed_color';
-  static const _kPrismStyle = 'prism_style';
+  static const _kSchemeVariant = 'scheme_variant';
 
-  AppDesignSystem _designSystem = AppDesignSystem.m3e;
   AppThemeMode _themeMode = AppThemeMode.system;
   bool _useDynamicColor = true;
-  Color _seedColor = const Color(0xFF0077FF);
-  prism.ColorStyle _prismStyle = prism.ColorStyle.vivid;
+  Color _seedColor = const Color(0xFF007AFF);
+  DynamicSchemeVariant _schemeVariant = DynamicSchemeVariant.tonalSpot;
 
-  AppDesignSystem get designSystem => _designSystem;
   AppThemeMode get themeMode => _themeMode;
   bool get useDynamicColor => _useDynamicColor;
   Color get seedColor => _seedColor;
-  prism.ColorStyle get prismStyle => _prismStyle;
+  DynamicSchemeVariant get schemeVariant => _schemeVariant;
+
+  ThemeMode get materialThemeMode => switch (_themeMode) {
+        AppThemeMode.system => ThemeMode.system,
+        AppThemeMode.light => ThemeMode.light,
+        AppThemeMode.dark => ThemeMode.dark,
+      };
 
   static const List<({String name, Color color})> seedSwatches = [
-    (name: 'Soundcore Blue', color: Color(0xFF0077FF)),
-    (name: 'Teal Wave', color: Color(0xFF00897B)),
-    (name: 'Indigo Studio', color: Color(0xFF5C6BC0)),
-    (name: 'Violet Pulse', color: Color(0xFF7E57C2)),
-    (name: 'Coral Warmth', color: Color(0xFFE65100)),
-    (name: 'Rose Velvet', color: Color(0xFFD81B60)),
-    (name: 'Forest Mint', color: Color(0xFF2E7D32)),
+    (name: 'Blue', color: Color(0xFF007AFF)),
+    (name: 'Teal', color: Color(0xFF00A39A)),
+    (name: 'Indigo', color: Color(0xFF5856D6)),
+    (name: 'Purple', color: Color(0xFFAF52DE)),
+    (name: 'Orange', color: Color(0xFFFF9500)),
+    (name: 'Pink', color: Color(0xFFFF2D55)),
+    (name: 'Green', color: Color(0xFF34C759)),
+  ];
+
+  static const List<DynamicSchemeVariant> schemeVariants = [
+    DynamicSchemeVariant.tonalSpot,
+    DynamicSchemeVariant.vibrant,
+    DynamicSchemeVariant.fidelity,
+    DynamicSchemeVariant.expressive,
+    DynamicSchemeVariant.neutral,
+    DynamicSchemeVariant.monochrome,
   ];
 
   Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final ds = prefs.getString(_kDesignSystem);
-      if (ds != null) {
-        _designSystem = AppDesignSystem.values.firstWhere(
-          (e) => e.name == ds,
-          orElse: () => AppDesignSystem.m3e,
-        );
-      }
       final tm = prefs.getString(_kThemeMode);
       if (tm != null) {
         _themeMode = AppThemeMode.values.firstWhere(
@@ -57,11 +59,11 @@ class ThemeController extends ChangeNotifier {
       if (colorValue != null) {
         _seedColor = Color(colorValue);
       }
-      final ps = prefs.getString(_kPrismStyle);
-      if (ps != null) {
-        _prismStyle = prism.ColorStyle.values.firstWhere(
-          (e) => e.name == ps,
-          orElse: () => prism.ColorStyle.vivid,
+      final sv = prefs.getString(_kSchemeVariant);
+      if (sv != null) {
+        _schemeVariant = DynamicSchemeVariant.values.firstWhere(
+          (e) => e.name == sv,
+          orElse: () => DynamicSchemeVariant.tonalSpot,
         );
       }
       notifyListeners();
@@ -75,13 +77,6 @@ class ThemeController extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await fn(prefs);
     } catch (_) {}
-  }
-
-  void setDesignSystem(AppDesignSystem value) {
-    if (_designSystem == value) return;
-    _designSystem = value;
-    notifyListeners();
-    _save((p) => p.setString(_kDesignSystem, value.name));
   }
 
   void setThemeMode(AppThemeMode value) {
@@ -99,16 +94,21 @@ class ThemeController extends ChangeNotifier {
   }
 
   void setSeedColor(Color value) {
-    if (_seedColor == value) return;
+    final changed = _seedColor != value || _useDynamicColor;
+    if (!changed) return;
     _seedColor = value;
+    _useDynamicColor = false;
     notifyListeners();
-    _save((p) => p.setInt(_kSeedColor, value.toARGB32()));
+    _save((p) async {
+      await p.setInt(_kSeedColor, value.toARGB32());
+      await p.setBool(_kDynamicColor, false);
+    });
   }
 
-  void setPrismStyle(prism.ColorStyle value) {
-    if (_prismStyle == value) return;
-    _prismStyle = value;
+  void setSchemeVariant(DynamicSchemeVariant value) {
+    if (_schemeVariant == value) return;
+    _schemeVariant = value;
     notifyListeners();
-    _save((p) => p.setString(_kPrismStyle, value.name));
+    _save((p) => p.setString(_kSchemeVariant, value.name));
   }
 }

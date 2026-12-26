@@ -1,14 +1,116 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:openscq30_flutter/data/eq_import_parser.dart';
 import 'package:openscq30_flutter/data/openscq30_repository.dart';
+import 'package:openscq30_flutter/models/openscq30_models.dart';
 import 'package:openscq30_flutter/screens/app_shell.dart';
+import 'package:openscq30_flutter/screens/overview_screen.dart';
 import 'package:openscq30_flutter/state/app_controller.dart';
 import 'package:openscq30_flutter/state/theme_controller.dart';
 
+class _FlakyCodecSwitchRepo extends DemoFallbackRepository {
+  bool dropOnNextSet = false;
+  int connectCalls = 0;
+
+  @override
+  Future<DeviceStateSnapshot> connect(String macAddress) async {
+    connectCalls++;
+    return super.connect(macAddress);
+  }
+
+  @override
+  Future<DeviceStateSnapshot> setSettings(
+    List<({String settingId, Map<String, dynamic> value})> entries,
+  ) async {
+    if (dropOnNextSet) {
+      dropOnNextSet = false;
+      await super.disconnect();
+      throw StateError('RFCOMM connection disconnected');
+    }
+    return super.setSettings(entries);
+  }
+}
+
 void main() {
-  testWidgets('renders M3E and switches live to Prism UI, dark mode, EQ, and Controls',
+  testWidgets(
+      'widescreen master-detail shows device hub on left and switches detail pane',
       (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(900, 1200);
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final themeController = ThemeController();
+    final appController = AppController(repository: DemoFallbackRepository());
+    await appController.initialize(enablePolling: false);
+
+    expect(appController.pairedDevices, isEmpty);
+    expect(appController.activeDevice, isNull);
+
+    await appController.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+
+    await tester.pumpWidget(
+      OpenSCQ30App(
+        appController: appController,
+        themeController: themeController,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Left hub: hero, battery bars, Ambient Sound, and Soundcore-style section cards
+    expect(find.text('Soundcore Liberty 4 NC'), findsOneWidget);
+    expect(find.text('Ambient Sound'), findsOneWidget);
+    expect(find.text('Wind Noise Reduction'), findsOneWidget);
+    expect(find.text('85%'), findsOneWidget);
+
+    // Right pane defaults to Sound Effects (EQ)
+    expect(find.text('Frequency Response'), findsOneWidget);
+    expect(find.text('SOUNDCORE PRESETS'), findsOneWidget);
+    expect(find.text('CUSTOM PROFILES'), findsOneWidget);
+    expect(find.text('Import/Export'), findsOneWidget);
+
+    // Switch right pane to Controls (Left / Right M3E toggle group)
+    await tester.ensureVisible(find.text('Controls'));
+    await tester.tap(find.text('Controls'));
+    await tester.pumpAndSettle();
+    expect(find.text('Left'), findsWidgets);
+    expect(find.text('Right'), findsWidgets);
+
+    // Switch right pane to Quick Presets
+    await tester.ensureVisible(find.text('Quick Presets'));
+    await tester.tap(find.text('Quick Presets'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Commute Max ANC'), findsOneWidget);
+
+    // Open Settings sheet from top bar
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('APPEARANCE'), findsOneWidget);
+    expect(find.text('Dynamic'), findsOneWidget);
+    expect(find.text('Expressive'), findsOneWidget);
+
+    themeController.setSchemeVariant(DynamicSchemeVariant.vibrant);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(themeController.schemeVariant, DynamicSchemeVariant.vibrant);
+
+    themeController.setThemeMode(AppThemeMode.dark);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(themeController.themeMode, AppThemeMode.dark);
+
+    appController.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('mobile renders main device hub and pushes Sound Effects & Controls',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 860);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
@@ -24,47 +126,234 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Overview renders hero device card, battery rings, Ambient Sound, and Quick Presets
-    expect(find.text('Soundcore Liberty 4 NC'), findsWidgets);
+    expect(find.text('No Soundcore Connected'), findsOneWidget);
+    expect(find.text('Add Device'), findsOneWidget);
+
+    await appController.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
     expect(find.text('Ambient Sound'), findsOneWidget);
-    expect(find.text('85%'), findsOneWidget);
-    expect(find.text('M3E'), findsOneWidget);
-    expect(find.text('Commute Max ANC'), findsOneWidget);
+    expect(find.text('Sound Effects'), findsOneWidget);
 
-    // Live switch to Prism UI
-    await tester.tap(find.text('M3E'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(themeController.designSystem, AppDesignSystem.prism);
-    expect(find.text('Prism'), findsOneWidget);
-
-    // Navigate to Equalizer tab & check Custom Profiles + Import/Export
-    await tester.tap(find.text('Equalizer').last);
-    await tester.pump(const Duration(milliseconds: 300));
+    // Push Sound Effects sub-page
+    await tester.ensureVisible(find.text('Sound Effects'));
+    await tester.tap(find.text('Sound Effects'));
+    await tester.pumpAndSettle();
     expect(find.text('Frequency Response'), findsOneWidget);
-    expect(find.text('Soundcore Presets'), findsOneWidget);
-    expect(find.text('Custom Profiles'), findsOneWidget);
-    expect(find.text('Import/Export'), findsOneWidget);
 
-    // Navigate to Controls tab (visual L/R gesture mapper)
-    await tester.tap(find.text('Controls').last);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Touch & Button Gestures'), findsOneWidget);
-    expect(find.text('Left Earbud'), findsOneWidget);
-    expect(find.text('Right Earbud'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Frequency Response'), findsNothing);
 
-    // Navigate to Devices & Appearance Studio
-    await tester.tap(find.text('Devices').last);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Appearance & Design System'), findsOneWidget);
-    expect(find.text('Prism Color Style'), findsOneWidget);
+    // Push Controls sub-page
+    await tester.ensureVisible(find.text('Controls'));
+    await tester.tap(find.text('Controls'));
+    await tester.pumpAndSettle();
+    expect(find.text('Left'), findsWidgets);
+    expect(find.text('Right'), findsWidgets);
 
-    // Switch dark mode via ThemeController
-    themeController.setThemeMode(AppThemeMode.dark);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(themeController.themeMode, AppThemeMode.dark);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Sound Effects'), findsOneWidget);
+
+    // Push More Settings and verify toggling Dual Connections updates live
+    await tester.ensureVisible(find.text('More Settings'));
+    await tester.tap(find.text('More Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Multipoint Dual Connections'), findsOneWidget);
+    final beforeDual =
+        (appController.activeDevice!.setting('dualConnections') as ToggleSetting)
+            .value;
+    await tester.ensureVisible(find.text('Multipoint Dual Connections'));
+    await tester.tap(find.text('Multipoint Dual Connections'));
+    await tester.pumpAndSettle();
+    final afterDual =
+        (appController.activeDevice!.setting('dualConnections') as ToggleSetting)
+            .value;
+    expect(afterDual, !beforeDual);
 
     appController.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  test('auto-reconnects cleanly when codec switch drops connection', () async {
+    final repo = _FlakyCodecSwitchRepo();
+    final controller = AppController(repository: repo);
+    await controller.initialize(enablePolling: false);
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+    expect(controller.activeDevice?.isConnected, isTrue);
+    expect(repo.connectCalls, 1);
+
+    // Simulate codec switch dropping RFCOMM mid-setting write
+    repo.dropOnNextSet = true;
+    await controller.updateSetting('ldac', encodeSettingValue('bool', false));
+    expect(controller.isReconnecting, isTrue);
+    expect(controller.errorMessage, isNull);
+
+    // Wait for first stepped reconnect attempt (1.5s) to succeed
+    await Future<void>.delayed(const Duration(milliseconds: 1700));
+    expect(controller.isReconnecting, isFalse);
+    expect(controller.activeDevice?.isConnected, isTrue);
+    expect(controller.errorMessage, isNull);
+    expect(repo.connectCalls, 2);
+
+    controller.dispose();
+  });
+
+  test('parseBatteryPercent handles openscq30-lib fractions and percentages', () {
+    expect(
+      parseBatteryPercent(
+        const InformationSetting(value: '9/10', translatedValue: '90%'),
+      ),
+      closeTo(0.9, 1e-6),
+    );
+    expect(
+      parseBatteryPercent(
+        const InformationSetting(value: '10/10', translatedValue: '100%'),
+      ),
+      closeTo(1.0, 1e-6),
+    );
+    expect(
+      parseBatteryPercent(
+        const InformationSetting(value: '5/10', translatedValue: '50%'),
+      ),
+      closeTo(0.5, 1e-6),
+    );
+    expect(
+      parseBatteryPercent(
+        const InformationSetting(value: '4/5', translatedValue: '80%'),
+      ),
+      closeTo(0.8, 1e-6),
+    );
+    expect(
+      parseBatteryPercent(
+        const InformationSetting(value: '85%', translatedValue: '85%'),
+      ),
+      closeTo(0.85, 1e-6),
+    );
+  });
+
+  test('parseEqualizerImport converts OpenSCQ30, GraphicEQ, Parametric, Poweramp, and CSV',
+      () {
+    const spec = EqualizerSpec(
+      bandHz: [100, 200, 400, 800, 1600, 3200, 6400, 12800],
+      fractionDigits: 1,
+      min: -60,
+      max: 60,
+    );
+
+    // 1. OpenSCQ30 JSON
+    final scq = parseEqualizerImport(
+      '[{"name":"Harman","volumeAdjustments":[2.0,1.0,0.0,-1.0,0.5,1.5,2.0,1.0]}]',
+      spec,
+    );
+    expect(scq, hasLength(1));
+    expect(scq.first.name, 'Harman');
+    expect(scq.first.toScaledInts(spec), [20, 10, 0, -10, 5, 15, 20, 10]);
+
+    // 2. Wavelet / AutoEQ GraphicEQ
+    final graphic = parseEqualizerImport(
+      'GraphicEQ: 25 -2.0; 100 3.0; 400 0.0; 1600 -1.5; 6400 2.0; 12800 1.0',
+      spec,
+    );
+    expect(graphic, hasLength(1));
+    expect(graphic.first.dbValues[0], closeTo(3.0, 0.05));
+    expect(graphic.first.dbValues[2], closeTo(0.0, 0.05));
+    expect(graphic.first.dbValues[7], closeTo(1.0, 0.05));
+
+    // 3. EqualizerAPO Parametric EQ
+    final parametric = parseEqualizerImport(
+      'Preamp: -1.0 dB\n'
+      'Filter 1: ON PK Fc 100 Hz Gain 4.0 dB Q 1.4\n'
+      'Filter 2: ON HSC Fc 6400 Hz Gain -2.0 dB Q 0.71',
+      spec,
+    );
+    expect(parametric, hasLength(1));
+    // At 100 Hz: ~ +4.0 dB peak + (-1.0 dB preamp) = ~ +3.0 dB
+    expect(parametric.first.dbValues[0], closeTo(3.0, 0.25));
+    // At 12.8 kHz: high shelf pulls below preamp
+    expect(parametric.first.dbValues[7], lessThan(-2.0));
+
+    // 4. Poweramp EQ JSON
+    final poweramp = parseEqualizerImport(
+      '[{"name":"Warm","bands":[{"frequency":100,"gain":3.5},{"frequency":1000,"gain":0.0},{"frequency":12800,"gain":-2.0}]}]',
+      spec,
+    );
+    expect(poweramp, hasLength(1));
+    expect(poweramp.first.name, 'Warm');
+    expect(poweramp.first.dbValues[0], closeTo(3.5, 0.05));
+    expect(poweramp.first.dbValues[7], closeTo(-2.0, 0.05));
+
+    // 5. Plain CSV dB list
+    final csv = parseEqualizerImport('1.0, 2.0, 0, -1, 0.5, 1.5, 2, -0.5', spec);
+    expect(csv, hasLength(1));
+    expect(csv.first.toScaledInts(spec), [10, 20, 0, -10, 5, 15, 20, -5]);
+  });
+
+  testWidgets('Windows renders custom title bar and invokes window channel',
+      (WidgetTester tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    final calls = <String>[];
+    const channel = MethodChannel('openscq30/window');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'isMaximized') return false;
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    final themeController = ThemeController();
+    final appController = AppController(repository: DemoFallbackRepository());
+    await appController.initialize(enablePolling: false);
+
+    await tester.pumpWidget(
+      OpenSCQ30App(
+        appController: appController,
+        themeController: themeController,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('OpenSC'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.remove_rounded));
+    await tester.tap(find.byIcon(Icons.crop_square_rounded));
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pump();
+
+    expect(calls, containsAllInOrder(['isMaximized', 'minimize', 'toggleMaximize', 'close']));
+
+    // Open Settings and pop via mouse back button
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('APPEARANCE'), findsOneWidget);
+
+    final center = tester.getCenter(find.byType(Scaffold));
+    final gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.mouse,
+      buttons: kBackMouseButton,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('APPEARANCE'), findsNothing);
+
+    appController.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 100));
   });
 }

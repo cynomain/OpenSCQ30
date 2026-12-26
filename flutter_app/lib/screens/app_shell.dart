@@ -1,15 +1,16 @@
 import 'package:dynamic_color/dynamic_color.dart';
-import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' as m3;
-import 'package:prism_ui/prism_ui.dart' as prism;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as sdk_material
+    show DefaultMaterialLocalizations;
+import 'package:flutter/services.dart';
+import 'package:m3e_core/m3e_core.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../state/app_controller.dart';
 import '../state/theme_controller.dart';
-import '../theme/prism_l10n.dart';
-import '../theme/ui_kit.dart';
-import 'controls_screen.dart';
 import 'devices_screen.dart';
-import 'equalizer_screen.dart';
 import 'overview_screen.dart';
 
 class OpenSCQ30App extends StatefulWidget {
@@ -27,19 +28,25 @@ class OpenSCQ30App extends StatefulWidget {
 }
 
 class _OpenSCQ30AppState extends State<OpenSCQ30App> {
-  int _tabIndex = 0;
+  final _navigatorKey = GlobalKey<NavigatorState>();
 
-  m3.ThemeMode _m3ThemeMode(AppThemeMode mode) => switch (mode) {
-        AppThemeMode.system => m3.ThemeMode.system,
-        AppThemeMode.light => m3.ThemeMode.light,
-        AppThemeMode.dark => m3.ThemeMode.dark,
-      };
+  void _handleBackNavigation() {
+    _navigatorKey.currentState?.maybePop();
+  }
 
-  prism.ThemeMode _prismThemeMode(AppThemeMode mode) => switch (mode) {
-        AppThemeMode.system => prism.ThemeMode.system,
-        AppThemeMode.light => prism.ThemeMode.light,
-        AppThemeMode.dark => prism.ThemeMode.dark,
-      };
+  ThemeData _buildTheme(Color seed, Brightness brightness) {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: seed,
+      brightness: brightness,
+      dynamicSchemeVariant: widget.themeController.schemeVariant,
+    );
+    final base = ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: scheme.surface,
+    );
+    return base.copyWith(textTheme: M3ETypography.emphasized(base.textTheme));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,83 +55,62 @@ class _OpenSCQ30AppState extends State<OpenSCQ30App> {
       builder: (context, _) {
         return DynamicColorBuilder(
           builder: (lightDynamic, darkDynamic) {
-            final tc = widget.themeController;
-            final lightSeed = tc.useDynamicColor && lightDynamic != null
-                ? lightDynamic.primary
-                : tc.seedColor;
-            final darkSeed = tc.useDynamicColor && darkDynamic != null
-                ? darkDynamic.primary
-                : lightSeed;
+            final lightSeed =
+                widget.themeController.useDynamicColor && lightDynamic != null
+                    ? lightDynamic.primary
+                    : widget.themeController.seedColor;
+            final darkSeed =
+                widget.themeController.useDynamicColor && darkDynamic != null
+                    ? darkDynamic.primary
+                    : lightSeed;
 
-            final home = _AdaptiveHomeShell(
-              tabIndex: _tabIndex,
-              onSelectTab: (i) => setState(() => _tabIndex = i),
-              appController: widget.appController,
-              themeController: tc,
-            );
+            return MaterialApp(
+              navigatorKey: _navigatorKey,
+              title: 'OpenSC',
+              debugShowCheckedModeBanner: false,
+              localizationsDelegates: const [
+                DefaultMaterialLocalizations.delegate,
+                DefaultWidgetsLocalizations.delegate,
+                sdk_material.DefaultMaterialLocalizations.delegate,
+              ],
+              themeMode: widget.themeController.materialThemeMode,
+              theme: _buildTheme(lightSeed, Brightness.light),
+              darkTheme: _buildTheme(darkSeed, Brightness.dark),
+              builder: (context, child) {
+                if (child == null) return const SizedBox.shrink();
+                final content = (!kIsWeb &&
+                        defaultTargetPlatform == TargetPlatform.windows)
+                    ? Column(
+                        children: [
+                          const _WindowsTitleBar(),
+                          Expanded(child: child),
+                        ],
+                      )
+                    : child;
 
-            if (tc.designSystem == AppDesignSystem.prism) {
-              return AppDesignScope(
-                designSystem: AppDesignSystem.prism,
-                child: prism.PrismApp(
-                  title: 'OpenSCQ30',
-                  debugShowCheckedModeBanner: false,
-                  liquidGlass: prism.LiquidGlassQuality.standard,
-                  themeMode: _prismThemeMode(tc.themeMode),
-                  theme: prism.ThemeData(
-                    colorScheme: prism.ColorScheme.fromSeed(
-                      seedColor: lightSeed,
-                      brightness: Brightness.light,
-                      style: tc.prismStyle,
-                    ),
-                  ),
-                  darkTheme: prism.ThemeData(
-                    colorScheme: prism.ColorScheme.fromSeed(
-                      seedColor: darkSeed,
-                      brightness: Brightness.dark,
-                      style: tc.prismStyle,
-                    ),
-                  ),
-                  localizationsDelegates: const [
-                    AppPrismLocalizations.delegate,
-                  ],
-                  builder: (ctx, child) {
-                    final size = MediaQuery.sizeOf(ctx);
-                    return prism.ViewScope(
-                      size: size,
-                      isMobile: size.width < 720,
-                      child: child ?? const SizedBox.shrink(),
-                    );
+                return Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (e) {
+                    if (e.buttons == kBackMouseButton) {
+                      _handleBackNavigation();
+                    }
                   },
-                  home: home,
-                ),
-              );
-            }
-
-            final lightScheme = m3.ColorScheme.fromSeed(
-              seedColor: lightSeed,
-              brightness: Brightness.light,
-            );
-            final darkScheme = m3.ColorScheme.fromSeed(
-              seedColor: darkSeed,
-              brightness: Brightness.dark,
-            );
-
-            return AppDesignScope(
-              designSystem: AppDesignSystem.m3e,
-              child: m3.MaterialApp(
-                title: 'OpenSCQ30',
-                debugShowCheckedModeBanner: false,
-                themeMode: _m3ThemeMode(tc.themeMode),
-                theme: m3.ThemeData(
-                  useMaterial3: true,
-                  colorScheme: lightScheme,
-                ),
-                darkTheme: m3.ThemeData(
-                  useMaterial3: true,
-                  colorScheme: darkScheme,
-                ),
-                home: home,
+                  child: CallbackShortcuts(
+                    bindings: {
+                      const SingleActivator(LogicalKeyboardKey.escape):
+                          _handleBackNavigation,
+                      const SingleActivator(
+                        LogicalKeyboardKey.arrowLeft,
+                        alt: true,
+                      ): _handleBackNavigation,
+                    },
+                    child: content,
+                  ),
+                );
+              },
+              home: _DeviceShell(
+                appController: widget.appController,
+                themeController: widget.themeController,
               ),
             );
           },
@@ -134,323 +120,131 @@ class _OpenSCQ30AppState extends State<OpenSCQ30App> {
   }
 }
 
-class _AdaptiveHomeShell extends StatelessWidget {
-  const _AdaptiveHomeShell({
-    required this.tabIndex,
-    required this.onSelectTab,
+class _DeviceShell extends StatelessWidget {
+  const _DeviceShell({
     required this.appController,
     required this.themeController,
   });
 
-  final int tabIndex;
-  final ValueChanged<int> onSelectTab;
   final AppController appController;
   final ThemeController themeController;
 
-  static const _tabs = [
-    (label: 'Overview', icon: m3.Icons.headphones_rounded),
-    (label: 'Equalizer', icon: m3.Icons.graphic_eq_rounded),
-    (label: 'Controls', icon: m3.Icons.tune_rounded),
-    (label: 'Devices', icon: m3.Icons.devices_rounded),
-  ];
-
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    final isPrism = AppDesignScope.isPrism(context);
-    final width = MediaQuery.sizeOf(context).width;
-    final isWide = width >= 720;
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final device = appController.activeDevice;
+    final shortDevice =
+        device?.modelName.replaceFirst('Soundcore ', '') ?? 'Devices';
+    final isConnected = device?.isConnected ?? false;
 
-    final body = Column(
-      children: [
-        _TopHeaderBar(
-          title: _tabs[tabIndex].label,
-          deviceName: appController.activeDevice?.modelName,
-          themeController: themeController,
-        ),
-        if (appController.errorMessage != null)
-          _ErrorBanner(
-            message: appController.errorMessage!,
-            onOpenLogs: () => onSelectTab(3),
-            onDismiss: appController.clearError,
-          ),
-        Expanded(
-          child: appController.isLoading
-              ? Center(
-                  child: Text(
-                    'Loading OpenSCQ30...',
-                    style: TextStyle(color: p.onSurfaceVariant),
-                  ),
-                )
-              : switch (tabIndex) {
-                  0 => OverviewScreen(
-                      controller: appController,
-                      onOpenDevices: () => onSelectTab(3),
-                      onOpenEqualizer: () => onSelectTab(1),
-                    ),
-                  1 => EqualizerScreen(controller: appController),
-                  2 => ControlsScreen(controller: appController),
-                  _ => DevicesScreen(
-                      appController: appController,
-                      themeController: themeController,
-                    ),
-                },
-        ),
-      ],
-    );
-
-    if (isPrism) {
-      return prism.Surface(
-        color: p.surface,
-        child: SafeArea(
-          bottom: false,
-          child: isWide
-              ? Row(
-                  children: [
-                    _PrismSideNav(
-                      selectedIndex: tabIndex,
-                      onSelected: onSelectTab,
-                    ),
-                    Expanded(child: body),
-                  ],
-                )
-              : Column(
-                  children: [
-                    Expanded(child: body),
-                    prism.NavigationBar(
-                      selectedIndex: tabIndex,
-                      onDestinationSelected: onSelectTab,
-                      destinations: [
-                        for (final t in _tabs)
-                          prism.NavigationDestination(
-                            icon: Icon(t.icon, size: 22),
-                            label: t.label,
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-        ),
-      );
-    }
-
-    return m3.Scaffold(
-      backgroundColor: p.surface,
+    return Scaffold(
       body: SafeArea(
-        bottom: false,
-        child: isWide
-            ? Row(
-                children: [
-                  m3.NavigationRail(
-                    selectedIndex: tabIndex,
-                    onDestinationSelected: onSelectTab,
-                    labelType: m3.NavigationRailLabelType.all,
-                    backgroundColor: p.surfaceLow,
-                    destinations: [
-                      for (final t in _tabs)
-                        m3.NavigationRailDestination(
-                          icon: Icon(t.icon),
-                          label: Text(t.label),
-                        ),
-                    ],
-                  ),
-                  Expanded(child: body),
-                ],
-              )
-            : body,
-      ),
-      bottomNavigationBar: isWide
-          ? null
-          : m3.NavigationBar(
-              selectedIndex: tabIndex,
-              onDestinationSelected: onSelectTab,
-              destinations: [
-                for (final t in _tabs)
-                  m3.NavigationDestination(
-                    icon: Icon(t.icon),
-                    label: t.label,
-                  ),
-              ],
-            ),
-    );
-  }
-}
-
-class _TopHeaderBar extends StatelessWidget {
-  const _TopHeaderBar({
-    required this.title,
-    required this.deviceName,
-    required this.themeController,
-  });
-
-  final String title;
-  final String? deviceName;
-  final ThemeController themeController;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    final isPrism = themeController.designSystem == AppDesignSystem.prism;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 16, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.6,
-                    color: p.onSurface,
-                  ),
-                ),
-                if (deviceName != null)
-                  Text(
-                    deviceName!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: p.onSurfaceVariant,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          // Quick UI engine toggle pill (M3E <-> Prism UI)
-          GestureDetector(
-            onTap: () => themeController.setDesignSystem(
-              isPrism ? AppDesignSystem.m3e : AppDesignSystem.prism,
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-              decoration: BoxDecoration(
-                color: p.primaryContainer,
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    isPrism
-                        ? m3.Icons.blur_on_rounded
-                        : m3.Icons.auto_awesome_rounded,
-                    size: 14,
-                    color: p.onPrimaryContainer,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    isPrism ? 'Prism' : 'M3E',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: p.onPrimaryContainer,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          // Quick Dark / Light mode toggle
-          GestureDetector(
-            onTap: () => themeController.setThemeMode(
-              p.isDark ? AppThemeMode.light : AppThemeMode.dark,
-            ),
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: p.surfaceContainer,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                p.isDark
-                    ? m3.Icons.light_mode_rounded
-                    : m3.Icons.dark_mode_rounded,
-                size: 18,
-                color: p.onSurface,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PrismSideNav extends StatelessWidget {
-  const _PrismSideNav({
-    required this.selectedIndex,
-    required this.onSelected,
-  });
-
-  final int selectedIndex;
-  final ValueChanged<int> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    return Container(
-      width: 210,
-      padding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
-      decoration: BoxDecoration(
-        color: p.surfaceLow,
-        border: Border(
-          right: BorderSide(color: p.outlineVariant.withValues(alpha: 0.35)),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 4, 10, 18),
-            child: Text(
-              'OpenSCQ30',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: p.primary,
-              ),
-            ),
-          ),
-          for (var i = 0; i < _AdaptiveHomeShell._tabs.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: prism.Card(
-                radius: 14,
-                isSelected: i == selectedIndex,
-                fillsSelection: true,
-                fill: i == selectedIndex ? null : const Color(0x00000000),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                onPressed: () => onSelected(i),
-                child: Row(
+        child: Column(
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1280),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      _AdaptiveHomeShell._tabs[i].icon,
-                      size: 19,
-                      color:
-                          i == selectedIndex ? p.onPrimary : p.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      _AdaptiveHomeShell._tabs[i].label,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: i == selectedIndex ? p.onPrimary : p.onSurface,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
+                      child: Row(
+                        children: [
+                          M3EButton(
+                            onPressed: () =>
+                                showDevicesSheet(context, appController),
+                            style: M3EButtonStyle.tonal,
+                            size: M3EButtonSize.sm,
+                            decoration: M3EButtonDecoration.styleFrom(
+                              backgroundColor: cs.surfaceContainerHigh,
+                              foregroundColor: cs.onSurface,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: appController.isReconnecting
+                                        ? Colors.amber
+                                        : isConnected
+                                            ? Colors.green
+                                            : cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 180),
+                                  child: Text(
+                                    shortDevice,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(Icons.unfold_more_rounded, size: 16),
+                              ],
+                            ),
+                          ),
+                          const Spacer(),
+                          IconButton.filledTonal(
+                            tooltip: 'Toggle Theme',
+                            style: IconButton.styleFrom(
+                              backgroundColor: cs.surfaceContainerHigh,
+                              foregroundColor: cs.onSurface,
+                            ),
+                            icon: Icon(
+                              isDark
+                                  ? Icons.light_mode_rounded
+                                  : Icons.dark_mode_rounded,
+                            ),
+                            onPressed: () => themeController.setThemeMode(
+                              isDark ? AppThemeMode.light : AppThemeMode.dark,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton.filledTonal(
+                            tooltip: 'Settings',
+                            style: IconButton.styleFrom(
+                              backgroundColor: cs.surfaceContainerHigh,
+                              foregroundColor: cs.onSurface,
+                            ),
+                            icon: const Icon(Icons.settings_rounded),
+                            onPressed: () => openAppSettingsPage(
+                              context,
+                              appController: appController,
+                              themeController: themeController,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    if (appController.errorMessage != null)
+                      _ErrorBanner(
+                        message: appController.errorMessage!,
+                        onOpenLogs: () => showLogsSheet(context, appController),
+                        onDismiss: appController.clearError,
+                      ),
                   ],
                 ),
               ),
             ),
-        ],
+            Expanded(
+              child: appController.isLoading
+                  ? const Center(child: M3EContainedLoadingIndicator())
+                  : OverviewScreen(
+                      controller: appController,
+                      onOpenDevices: () =>
+                          showDevicesSheet(context, appController),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -469,45 +263,216 @@ class _ErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
-        color: p.errorContainer,
-        borderRadius: BorderRadius.circular(14),
+        color: cs.errorContainer,
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         children: [
-          Icon(m3.Icons.error_outline_rounded,
-              size: 18, color: p.onErrorContainer),
+          Icon(Icons.error_outline_rounded,
+              size: 18, color: cs.onErrorContainer),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontSize: 12, color: p.onErrorContainer),
+              style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
             ),
           ),
-          GestureDetector(
-            onTap: onOpenLogs,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                'Logs',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: p.onErrorContainer,
+          TextButton(
+            onPressed: onOpenLogs,
+            child: Text('Logs', style: TextStyle(color: cs.onErrorContainer)),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.close_rounded,
+                size: 18, color: cs.onErrorContainer),
+            onPressed: onDismiss,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WindowsTitleBar extends StatefulWidget {
+  const _WindowsTitleBar();
+
+  static const _channel = MethodChannel('openscq30/window');
+
+  @override
+  State<_WindowsTitleBar> createState() => _WindowsTitleBarState();
+}
+
+class _WindowsTitleBarState extends State<_WindowsTitleBar> {
+  bool _maximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _WindowsTitleBar._channel.setMethodCallHandler(_onNativeCall);
+    _syncMaximized();
+  }
+
+  @override
+  void dispose() {
+    _WindowsTitleBar._channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  Future<void> _onNativeCall(MethodCall call) async {
+    if (call.method == 'maximizedChanged' && call.arguments is bool && mounted) {
+      setState(() => _maximized = call.arguments as bool);
+    }
+  }
+
+  Future<void> _syncMaximized() async {
+    try {
+      final result =
+          await _WindowsTitleBar._channel.invokeMethod<bool>('isMaximized');
+      if (result != null && mounted) {
+        setState(() => _maximized = result);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _invoke(String method) async {
+    try {
+      await _WindowsTitleBar._channel.invokeMethod<void>(method);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
+    return Material(
+      color: cs.surface,
+      child: SizedBox(
+        height: 38,
+        child: Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onPanStart: (_) => _invoke('startDrag'),
+                onDoubleTap: () => _invoke('toggleMaximize'),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: Row(
+                    children: [
+                      M3EContainer(
+                        Shapes.square,
+                        width: 22,
+                        height: 22,
+                        color: cs.primaryContainer,
+                        child: Icon(
+                          Icons.headphones_rounded,
+                          size: 13,
+                          color: cs.onPrimaryContainer,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'OpenSC',
+                        style: tt.labelLarge?.copyWith(color: cs.onSurface),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
+            _TitleBarButton(
+              tooltip: 'Minimize',
+              icon: Icons.remove_rounded,
+              onPressed: () => _invoke('minimize'),
+            ),
+            _TitleBarButton(
+              tooltip: _maximized ? 'Restore' : 'Maximize',
+              icon: _maximized
+                  ? Icons.filter_none_rounded
+                  : Icons.crop_square_rounded,
+              iconSize: _maximized ? 13 : 15,
+              onPressed: () => _invoke('toggleMaximize'),
+            ),
+            _TitleBarButton(
+              tooltip: 'Close',
+              icon: Icons.close_rounded,
+              isClose: true,
+              onPressed: () => _invoke('close'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TitleBarButton extends StatefulWidget {
+  const _TitleBarButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.iconSize = 16,
+    this.isClose = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+  final double iconSize;
+  final bool isClose;
+
+  @override
+  State<_TitleBarButton> createState() => _TitleBarButtonState();
+}
+
+class _TitleBarButtonState extends State<_TitleBarButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final bg = _hovered
+        ? (widget.isClose ? cs.error : cs.surfaceContainerHighest)
+        : Colors.transparent;
+    final fg = _hovered && widget.isClose ? cs.onError : cs.onSurfaceVariant;
+
+    return Semantics(
+      label: widget.tooltip,
+      button: true,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onPressed,
+          behavior: HitTestBehavior.opaque,
+          child: SizedBox(
+            width: 46,
+            height: double.infinity,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                3,
+                4,
+                widget.isClose ? 4 : 3,
+                4,
+              ),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(widget.icon, size: widget.iconSize, color: fg),
+              ),
+            ),
           ),
-          GestureDetector(
-            onTap: onDismiss,
-            child: Icon(m3.Icons.close_rounded,
-                size: 18, color: p.onErrorContainer),
-          ),
-        ],
+        ),
       ),
     );
   }

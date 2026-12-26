@@ -1,15 +1,143 @@
-import 'package:flutter/widgets.dart';
-import 'package:material_ui/material_ui.dart' show Icons;
+import 'package:m3e_core/m3e_core.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/openscq30_models.dart';
 import '../state/app_controller.dart';
 import '../theme/ui_kit.dart';
 
-/// Displays visual Left/Right touch gesture mapping, grouped smart features,
-/// device info, and a clean fallback for any device-specific setting so all
-/// 40+ Soundcore models work seamlessly.
-class ControlsScreen extends StatelessWidget {
-  const ControlsScreen({super.key, required this.controller});
+/// Touch & button gesture configuration view (Left/Right M3E toggle group +
+/// dot-coded gesture dropdown cards).
+class ButtonControlsView extends StatefulWidget {
+  const ButtonControlsView({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<ButtonControlsView> createState() => _ButtonControlsViewState();
+}
+
+class _ButtonControlsViewState extends State<ButtonControlsView> {
+  bool _rightSelected = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final device = widget.controller.activeDevice;
+    if (device == null) return const SizedBox.shrink();
+
+    final buttonSettings = device.categories['buttonConfiguration'] ?? const {};
+    if (buttonSettings.isEmpty) return const SizedBox.shrink();
+
+    final leftGestures = <MapEntry<String, SettingModel>>[];
+    final rightGestures = <MapEntry<String, SettingModel>>[];
+    final sharedGestures = <MapEntry<String, SettingModel>>[];
+    for (final e in buttonSettings.entries) {
+      if (e.key.startsWith('left')) {
+        leftGestures.add(e);
+      } else if (e.key.startsWith('right')) {
+        rightGestures.add(e);
+      } else {
+        sharedGestures.add(e);
+      }
+    }
+
+    final hasBoth = leftGestures.isNotEmpty && rightGestures.isNotEmpty;
+    final activeEntries = hasBoth
+        ? (_rightSelected ? rightGestures : leftGestures)
+        : (leftGestures.isNotEmpty ? leftGestures : rightGestures);
+
+    final cs = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: SizedBox(
+            width: 140,
+            height: 140,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 240),
+                  switchInCurve: Curves.easeOutBack,
+                  child: M3EShape(
+                    _rightSelected
+                        ? Shapes.l4LeafClover
+                        : Shapes.square,
+                    key: ValueKey(_rightSelected),
+                    width: 140,
+                    height: 140,
+                    color: cs.primaryContainer.withValues(alpha: 0.45),
+                  ),
+                ),
+                DeviceImage(modelCode: device.model, size: 112),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (hasBoth) ...[
+          Center(
+            child: AppSegmentedSwitch<bool>(
+              value: _rightSelected,
+              segments: const [
+                (value: false, label: 'Left', icon: null),
+                (value: true, label: 'Right', icon: null),
+              ],
+              onChanged: (v) => setState(() => _rightSelected = v),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          layoutBuilder: (currentChild, previousChildren) => Stack(
+            alignment: Alignment.topCenter,
+            children: [
+              ...previousChildren,
+              ?currentChild,
+            ],
+          ),
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(_rightSelected ? 0.05 : -0.05, 0),
+                end: Offset.zero,
+              ).animate(anim),
+              child: child,
+            ),
+          ),
+          child: AppGroupedColumn(
+            key: ValueKey(_rightSelected),
+            children: [
+              for (final e in activeEntries)
+                _GestureRow(
+                  settingId: e.key,
+                  setting: e.value,
+                  device: device,
+                  controller: widget.controller,
+                ),
+            ],
+          ),
+        ),
+        if (sharedGestures.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _CategorySettingsList(
+            device: device,
+            controller: widget.controller,
+            settings: Map.fromEntries(sharedGestures),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Remaining device categories & settings in M3E segmented groups.
+class MoreSettingsView extends StatelessWidget {
+  const MoreSettingsView({super.key, required this.controller});
 
   final AppController controller;
 
@@ -30,36 +158,15 @@ class ControlsScreen extends StatelessWidget {
     'presetEqualizerProfile',
     'customEqualizerProfile',
     'volumeAdjustments',
+    'spatialAudio',
+    'spatialAudioMode',
+    'spatialAudioMusicMode',
   };
 
-  @override
-  Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
-    final device = controller.activeDevice;
-    if (device == null) {
-      return Center(
-        child: Text(
-          'Connect a device to customize controls and features.',
-          style: TextStyle(color: p.onSurfaceVariant),
-        ),
-      );
-    }
-
-    final buttonSettings = device.categories['buttonConfiguration'] ?? const {};
-    final leftGestures = <MapEntry<String, SettingModel>>[];
-    final rightGestures = <MapEntry<String, SettingModel>>[];
-    final sharedGestures = <MapEntry<String, SettingModel>>[];
-    for (final e in buttonSettings.entries) {
-      if (e.key.startsWith('left')) {
-        leftGestures.add(e);
-      } else if (e.key.startsWith('right')) {
-        rightGestures.add(e);
-      } else {
-        sharedGestures.add(e);
-      }
-    }
-
-    final remainingCategories = <MapEntry<String, Map<String, SettingModel>>>[];
+  static List<MapEntry<String, Map<String, SettingModel>>> remainingCategoriesOf(
+    DeviceStateSnapshot device,
+  ) {
+    final result = <MapEntry<String, Map<String, SettingModel>>>[];
     for (final cat in device.categories.entries) {
       if (cat.key == 'buttonConfiguration' ||
           cat.key == 'equalizer' ||
@@ -73,75 +180,101 @@ class ControlsScreen extends StatelessWidget {
         }
       }
       if (filtered.isNotEmpty) {
-        remainingCategories.add(MapEntry(cat.key, filtered));
+        result.add(MapEntry(cat.key, filtered));
+      }
+    }
+    return result;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final device = controller.activeDevice;
+    if (device == null) return const SizedBox.shrink();
+    final categories = remainingCategoriesOf(device);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final cat in categories) ...[
+          AppSectionHeader(
+            title: device.titleForCategory(cat.key).toUpperCase(),
+          ),
+          _CategorySettingsList(
+            device: device,
+            controller: controller,
+            settings: cat.value,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _CategorySettingsList extends StatelessWidget {
+  const _CategorySettingsList({
+    required this.device,
+    required this.controller,
+    required this.settings,
+  });
+
+  final DeviceStateSnapshot device;
+  final AppController controller;
+  final Map<String, SettingModel> settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final toggles = <MapEntry<String, ToggleSetting>>[];
+    final infos = <MapEntry<String, InformationSetting>>[];
+    final others = <MapEntry<String, SettingModel>>[];
+
+    for (final e in settings.entries) {
+      final v = e.value;
+      if (v is ToggleSetting) {
+        toggles.add(MapEntry(e.key, v));
+      } else if (v is InformationSetting) {
+        infos.add(MapEntry(e.key, v));
+      } else {
+        others.add(e);
       }
     }
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (buttonSettings.isNotEmpty) ...[
-          const AppSectionHeader(
-            title: 'Touch & Button Gestures',
-            subtitle: 'Tap any gesture to reassign its action',
-          ),
-          if (leftGestures.isNotEmpty || rightGestures.isNotEmpty)
-            LayoutBuilder(
-              builder: (context, c) {
-                final sideBySide = c.maxWidth >= 600;
-                final leftCard = _EarbudGestureCard(
-                  title: 'Left Earbud',
-                  badge: 'L',
-                  entries: leftGestures,
-                  device: device,
-                  controller: controller,
-                );
-                final rightCard = _EarbudGestureCard(
-                  title: 'Right Earbud',
-                  badge: 'R',
-                  entries: rightGestures,
-                  device: device,
-                  controller: controller,
-                );
-                if (sideBySide) {
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (leftGestures.isNotEmpty) Expanded(child: leftCard),
-                      if (leftGestures.isNotEmpty && rightGestures.isNotEmpty)
-                        const SizedBox(width: 12),
-                      if (rightGestures.isNotEmpty) Expanded(child: rightCard),
-                    ],
-                  );
-                }
-                return Column(
-                  children: [
-                    if (leftGestures.isNotEmpty) leftCard,
-                    if (leftGestures.isNotEmpty && rightGestures.isNotEmpty)
-                      const SizedBox(height: 10),
-                    if (rightGestures.isNotEmpty) rightCard,
-                  ],
-                );
-              },
-            ),
-          if (sharedGestures.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            AppGroupedColumn(
-              children: [
-                for (final e in sharedGestures)
-                  _buildSettingRow(context, device, e.key, e.value),
-              ],
-            ),
-          ],
-        ],
-        for (final cat in remainingCategories) ...[
-          AppSectionHeader(title: device.titleForCategory(cat.key)),
+        if (toggles.isNotEmpty)
           AppGroupedColumn(
             children: [
-              for (final s in cat.value.entries)
-                _buildSettingRow(context, device, s.key, s.value),
+              for (final e in toggles)
+                AppRow(
+                  leading: AppIconBadge(icon: iconForSettingId(e.key)),
+                  title: device.titleForSetting(e.key),
+                  onTap: () => controller.updateSetting(
+                    e.key,
+                    encodeSettingValue('bool', !e.value.value),
+                  ),
+                  trailing: AppSwitch(
+                    value: e.value.value,
+                    onChanged: (v) => controller.updateSetting(
+                      e.key,
+                      encodeSettingValue('bool', v),
+                    ),
+                  ),
+                ),
             ],
           ),
+        if (others.isNotEmpty) ...[
+          if (toggles.isNotEmpty) const SizedBox(height: 10),
+          AppGroupedColumn(
+            children: [
+              for (final e in others)
+                _buildSettingRow(context, device, e.key, e.value),
+            ],
+          ),
+        ],
+        if (infos.isNotEmpty) ...[
+          if (toggles.isNotEmpty || others.isNotEmpty)
+            const SizedBox(height: 10),
+          _InfoSpecsGrid(device: device, entries: infos),
         ],
       ],
     );
@@ -153,155 +286,204 @@ class ControlsScreen extends StatelessWidget {
     String settingId,
     SettingModel setting,
   ) {
-    final p = AppPalette.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     final title = device.titleForSetting(settingId);
 
     return switch (setting) {
-      ToggleSetting(:final value) => AppRow(
-          title: title,
-          trailing: AppSwitch(
-            value: value,
-            onChanged: (v) => controller.updateSetting(
-              settingId,
-              encodeSettingValue('bool', v),
-            ),
+      RangeSetting(:final min, :final max, :final step, :final value) => Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(title,
+                      style: tt.titleSmall?.copyWith(color: cs.onSurface)),
+                  Text(
+                    '$value',
+                    style: tt.labelLarge?.copyWith(
+                      color: cs.primary,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              AppSlider(
+                value: value.toDouble(),
+                min: min.toDouble(),
+                max: max.toDouble(),
+                divisions:
+                    ((max - min) ~/ (step == 0 ? 1 : step)).clamp(1, 100),
+                onChanged: (v) => controller.updateSetting(
+                  settingId,
+                  encodeSettingValue('i32', v.round()),
+                ),
+              ),
+            ],
           ),
         ),
-      RangeSetting(:final min, :final max, :final step, :final value) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      SelectSetting(:final select, :final value)
+          when select.options.length >= 2 && select.options.length <= 3 =>
+        Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: tt.titleSmall?.copyWith(color: cs.onSurface),
+              ),
+              const SizedBox(height: 10),
+              AppSegmentedSwitch<String>(
+                value: value,
+                segments: [
+                  for (var i = 0; i < select.options.length; i++)
+                    (
+                      value: select.options[i],
+                      label: select.localizedOptions[i],
+                      icon: null,
+                    ),
+                ],
+                onChanged: (next) => controller.updateSetting(
+                  settingId,
+                  encodeSettingValue('string', next),
+                ),
+              ),
+            ],
+          ),
+        ),
+      SelectSetting(:final select, :final value) => AppDropdownTrigger<String>(
+          selected: value,
+          onSelected: (next) => controller.updateSetting(
+            settingId,
+            encodeSettingValue('string', next),
+          ),
+          items: [
+            for (var i = 0; i < select.options.length; i++)
+              (value: select.options[i], label: select.localizedOptions[i]),
+          ],
+          child: AppRow(
+            title: title,
+            leading: AppIconBadge(icon: iconForSettingId(settingId)),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: p.onSurface,
-                  ),
+                  select.labelFor(value),
+                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
-                Text(
-                  '$value',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: p.primary,
-                  ),
-                ),
+                const SizedBox(width: 4),
+                Icon(Icons.unfold_more_rounded,
+                    size: 18, color: cs.onSurfaceVariant),
               ],
             ),
-            AppSlider(
-              value: value.toDouble(),
-              min: min.toDouble(),
-              max: max.toDouble(),
-              divisions: ((max - min) ~/ (step == 0 ? 1 : step)).clamp(1, 100),
-              onChanged: (v) => controller.updateSetting(
-                settingId,
-                encodeSettingValue('i32', v.round()),
-              ),
-            ),
+          ),
+        ),
+      OptionalSelectSetting(:final select, :final value) =>
+        AppDropdownTrigger<String>(
+          selected: value ?? '',
+          onSelected: (next) => controller.updateSetting(
+            settingId,
+            encodeSettingValue('optionalString', next.isEmpty ? null : next),
+          ),
+          items: [
+            const (value: '', label: 'None'),
+            for (var i = 0; i < select.options.length; i++)
+              (value: select.options[i], label: select.localizedOptions[i]),
           ],
-        ),
-      SelectSetting(:final select, :final value) => AppRow(
-          title: title,
-          subtitle: select.labelFor(value),
-          trailing: Icon(Icons.chevron_right_rounded, color: p.onSurfaceVariant),
-          onTap: () => _openOptionSheet(
-            context: context,
+          child: AppRow(
             title: title,
-            select: select,
-            selected: value,
-            optional: false,
-            onSelected: (next) => controller.updateSetting(
-              settingId,
-              encodeSettingValue('string', next),
-            ),
-          ),
-        ),
-      OptionalSelectSetting(:final select, :final value) => AppRow(
-          title: title,
-          subtitle: value != null ? select.labelFor(value) : 'None',
-          trailing: Icon(Icons.chevron_right_rounded, color: p.onSurfaceVariant),
-          onTap: () => _openOptionSheet(
-            context: context,
-            title: title,
-            select: select,
-            selected: value,
-            optional: true,
-            onSelected: (next) => controller.updateSetting(
-              settingId,
-              encodeSettingValue('optionalString', next),
-            ),
-          ),
-        ),
-      HueColorSetting(:final hue) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            leading: AppIconBadge(icon: iconForSettingId(settingId)),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: p.onSurface,
-                  ),
+                  value != null ? select.labelFor(value) : 'None',
+                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
-                Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: HSVColor.fromAHSV(1, hue % 360, 0.85, 0.95).toColor(),
-                    border: Border.all(color: p.outlineVariant),
-                  ),
-                ),
+                const SizedBox(width: 4),
+                Icon(Icons.unfold_more_rounded,
+                    size: 18, color: cs.onSurfaceVariant),
               ],
             ),
-            AppSlider(
-              value: hue.clamp(0, 360),
-              min: 0,
-              max: 360,
-              onChanged: (v) => controller.updateSetting(
-                settingId,
-                encodeSettingValue('f32', v),
+          ),
+        ),
+      HueColorSetting(:final hue) => Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(title,
+                      style: tt.titleSmall?.copyWith(color: cs.onSurface)),
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color:
+                          HSVColor.fromAHSV(1, hue % 360, 0.85, 0.95).toColor(),
+                      border: Border.all(color: cs.outlineVariant),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
+              AppSlider(
+                value: hue.clamp(0, 360),
+                min: 0,
+                max: 360,
+                onChanged: (v) => controller.updateSetting(
+                  settingId,
+                  encodeSettingValue('f32', v),
+                ),
+              ),
+            ],
+          ),
         ),
       TimeOfDaySetting(:final minutesAfterMidnight) => AppRow(
           title: title,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${(minutesAfterMidnight ~/ 60).toString().padLeft(2, '0')}:${(minutesAfterMidnight % 60).toString().padLeft(2, '0')}',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: p.primary,
-                ),
+          leading: const AppIconBadge(icon: Icons.schedule_rounded),
+          trailing: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              '${(minutesAfterMidnight ~/ 60).toString().padLeft(2, '0')}:${(minutesAfterMidnight % 60).toString().padLeft(2, '0')}',
+              style: tt.labelLarge?.copyWith(
+                color: cs.primary,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
-              const SizedBox(width: 4),
-              Icon(Icons.schedule_rounded, size: 17, color: p.onSurfaceVariant),
-            ],
-          ),
-          onTap: () => _openTimePickerSheet(
-            context: context,
-            title: title,
-            initialMinutes: minutesAfterMidnight,
-            onPicked: (mins) => controller.updateSetting(
-              settingId,
-              encodeSettingValue('i32', mins),
             ),
           ),
+          onTap: () async {
+            final picked = await showTimePicker(
+              context: context,
+              initialTime: TimeOfDay(
+                hour: (minutesAfterMidnight ~/ 60).clamp(0, 23),
+                minute: (minutesAfterMidnight % 60).clamp(0, 59),
+              ),
+            );
+            if (picked != null) {
+              controller.updateSetting(
+                settingId,
+                encodeSettingValue('i32', picked.hour * 60 + picked.minute),
+              );
+            }
+          },
         ),
       ImportStringSetting(:final confirmationMessage) => AppRow(
           title: title,
           subtitle: confirmationMessage ?? 'Paste string value',
-          trailing: Icon(Icons.upload_rounded, size: 18, color: p.primary),
+          leading: const AppIconBadge(icon: Icons.upload_file_rounded),
+          trailing: Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
           onTap: () => _openImportStringSheet(
             context: context,
             title: title,
@@ -323,204 +505,58 @@ class ControlsScreen extends StatelessWidget {
             ),
           ),
         ),
-      InformationSetting(:final translatedValue) => AppRow(
-          title: title,
-          trailing: Text(
-            translatedValue,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: p.onSurfaceVariant,
-            ),
-          ),
-        ),
-      MultiSelectSetting(:final select, :final values) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: p.onSurface,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < select.options.length; i++)
-                  AppChip(
-                    label: select.localizedOptions[i],
-                    selected: values.contains(select.options[i]),
-                    onPressed: () {
-                      final next = List<String>.from(values);
-                      final opt = select.options[i];
-                      if (next.contains(opt)) {
-                        next.remove(opt);
-                      } else {
-                        next.add(opt);
-                      }
-                      controller.updateSetting(
-                        settingId,
-                        encodeSettingValue('stringVec', next),
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ],
-        ),
-      _ => AppRow(
-          title: title,
-          subtitle: 'Managed in dedicated view',
-        ),
-    };
-  }
-
-  void _openOptionSheet({
-    required BuildContext context,
-    required String title,
-    required SelectOptions select,
-    required String? selected,
-    required bool optional,
-    required ValueChanged<String?> onSelected,
-  }) {
-    showAppSheet<void>(
-      context: context,
-      builder: (ctx) {
-        final p = AppPalette.of(ctx);
-        return SingleChildScrollView(
+      MultiSelectSetting(:final select, :final values, :final allowRemove) =>
+        Padding(
+          padding: const EdgeInsets.all(10),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 title,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: p.onSurface,
-                ),
+                style: tt.titleSmall?.copyWith(color: cs.onSurface),
               ),
-              const SizedBox(height: 12),
-              AppGroupedColumn(
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  if (optional)
-                    AppRow(
-                      title: 'None',
-                      trailing: selected == null
-                          ? Icon(Icons.check_rounded, color: p.primary)
-                          : null,
-                      onTap: () {
-                        onSelected(null);
-                        Navigator.of(ctx).pop();
-                      },
-                    ),
                   for (var i = 0; i < select.options.length; i++)
-                    AppRow(
-                      title: select.localizedOptions[i],
-                      trailing: selected == select.options[i]
-                          ? Icon(Icons.check_rounded, color: p.primary)
-                          : null,
-                      onTap: () {
-                        onSelected(select.options[i]);
-                        Navigator.of(ctx).pop();
+                    AppChip(
+                      label: select.localizedOptions[i],
+                      selected: values.contains(select.options[i]),
+                      onPressed: () {
+                        final next = List<String>.from(values);
+                        final opt = select.options[i];
+                        if (next.contains(opt)) {
+                          next.remove(opt);
+                        } else {
+                          next.add(opt);
+                        }
+                        controller.updateSetting(
+                          settingId,
+                          encodeSettingValue('stringVec', next),
+                        );
                       },
+                      onDeleted: allowRemove
+                          ? () => controller.updateSetting(
+                                settingId,
+                                encodeSettingValue(
+                                  'multiSelectWithRemoveCommand',
+                                  {
+                                    'type': 'remove',
+                                    'name': select.options[i],
+                                  },
+                                ),
+                              )
+                          : null,
                     ),
                 ],
               ),
             ],
           ),
-        );
-      },
-    );
-  }
-
-  void _openTimePickerSheet({
-    required BuildContext context,
-    required String title,
-    required int initialMinutes,
-    required ValueChanged<int> onPicked,
-  }) {
-    var hour = (initialMinutes ~/ 60).clamp(0, 23);
-    var minute = (initialMinutes % 60).clamp(0, 59);
-    showAppSheet<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          final p = AppPalette.of(context);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: p.onSurface,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: Text(
-                  '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}',
-                  style: TextStyle(
-                    fontSize: 34,
-                    fontWeight: FontWeight.w800,
-                    color: p.primary,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Hour ($hour)',
-                style: TextStyle(fontSize: 12, color: p.onSurfaceVariant),
-              ),
-              AppSlider(
-                value: hour.toDouble(),
-                min: 0,
-                max: 23,
-                divisions: 23,
-                onChanged: (v) => setModalState(() => hour = v.round()),
-              ),
-              Text(
-                'Minute ($minute)',
-                style: TextStyle(fontSize: 12, color: p.onSurfaceVariant),
-              ),
-              AppSlider(
-                value: minute.toDouble(),
-                min: 0,
-                max: 59,
-                divisions: 59,
-                onChanged: (v) => setModalState(() => minute = v.round()),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  AppButton(
-                    label: 'Cancel',
-                    primary: false,
-                    onPressed: () => Navigator.of(ctx).pop(),
-                  ),
-                  const SizedBox(width: 10),
-                  AppButton(
-                    label: 'Set Time',
-                    onPressed: () {
-                      onPicked(hour * 60 + minute);
-                      Navigator.of(ctx).pop();
-                    },
-                  ),
-                ],
-              ),
-            ],
-          );
-        },
-      ),
-    );
+        ),
+      _ => AppRow(title: title, subtitle: 'Managed in dedicated view'),
+    };
   }
 
   void _openImportStringSheet({
@@ -533,41 +569,25 @@ class ControlsScreen extends StatelessWidget {
     showAppSheet<void>(
       context: context,
       builder: (ctx) {
-        final p = AppPalette.of(ctx);
+        final cs = Theme.of(ctx).colorScheme;
+        final tt = Theme.of(ctx).textTheme;
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: p.onSurface,
-              ),
-            ),
+            Text(title,
+                style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
             if (hint != null) ...[
               const SizedBox(height: 4),
               Text(hint,
-                  style: TextStyle(fontSize: 13, color: p.onSurfaceVariant)),
+                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
             ],
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: p.surfaceContainer,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.outlineVariant),
-              ),
-              child: EditableText(
-                controller: textController,
-                focusNode: FocusNode(),
-                maxLines: 3,
-                autofocus: true,
-                style: TextStyle(fontSize: 13, color: p.onSurface),
-                cursorColor: p.primary,
-                backgroundCursorColor: p.primaryContainer,
-              ),
+            AppTextField(
+              controller: textController,
+              hintText: 'Paste value...',
+              maxLines: 3,
+              autofocus: true,
             ),
             const SizedBox(height: 14),
             Row(
@@ -596,77 +616,56 @@ class ControlsScreen extends StatelessWidget {
   }
 }
 
-class _EarbudGestureCard extends StatelessWidget {
-  const _EarbudGestureCard({
-    required this.title,
-    required this.badge,
-    required this.entries,
-    required this.device,
-    required this.controller,
-  });
+class _InfoSpecsGrid extends StatelessWidget {
+  const _InfoSpecsGrid({required this.device, required this.entries});
 
-  final String title;
-  final String badge;
-  final List<MapEntry<String, SettingModel>> entries;
   final DeviceStateSnapshot device;
-  final AppController controller;
+  final List<MapEntry<String, InformationSetting>> entries;
 
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
     return AppCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.all(14),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 12,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: p.primaryContainer,
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  badge,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: p.onPrimaryContainer,
+          for (final e in entries)
+            SizedBox(
+              width: 148,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    device.titleForSetting(e.key),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
-                ),
+                  const SizedBox(height: 2),
+                  Text(
+                    e.value.translatedValue,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.titleSmall?.copyWith(
+                      color: cs.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 10),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: p.onSurface,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          for (var i = 0; i < entries.length; i++) ...[
-            _GestureTile(
-              settingId: entries[i].key,
-              setting: entries[i].value,
-              device: device,
-              controller: controller,
             ),
-            if (i < entries.length - 1) const SizedBox(height: 8),
-          ],
         ],
       ),
     );
   }
 }
 
-class _GestureTile extends StatelessWidget {
-  const _GestureTile({
+class _GestureRow extends StatelessWidget {
+  const _GestureRow({
     required this.settingId,
     required this.setting,
     required this.device,
@@ -678,9 +677,45 @@ class _GestureTile extends StatelessWidget {
   final DeviceStateSnapshot device;
   final AppController controller;
 
+  Widget _gestureDots(Color color) {
+    final k = settingId.toLowerCase();
+    if (k.contains('long') || k.contains('hold')) {
+      return Container(
+        width: 22,
+        height: 6,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(99),
+        ),
+      );
+    }
+    final count = k.contains('triple')
+        ? 3
+        : k.contains('double')
+            ? 2
+            : 1;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < count; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+        ],
+      ],
+    );
+  }
+
+  String _cleanGestureTitle(String raw) => raw
+      .replaceFirst(RegExp(r'^(Left|Right)\s+', caseSensitive: false), '')
+      .trim();
+
   @override
   Widget build(BuildContext context) {
-    final p = AppPalette.of(context);
+    final cs = Theme.of(context).colorScheme;
     final label = device.titleForSetting(settingId);
     if (setting is! SelectSetting && setting is! OptionalSelectSetting) {
       return AppRow(title: label);
@@ -693,82 +728,32 @@ class _GestureTile extends StatelessWidget {
         ? (setting as SelectSetting).value
         : (setting as OptionalSelectSetting).value;
 
-    return GestureDetector(
-      onTap: () {
-        showAppSheet<void>(
-          context: context,
-          builder: (ctx) => SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: p.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                AppGroupedColumn(
-                  children: [
-                    for (var i = 0; i < select.options.length; i++)
-                      AppRow(
-                        title: select.localizedOptions[i],
-                        trailing: current == select.options[i]
-                            ? Icon(Icons.check_rounded, color: p.primary)
-                            : null,
-                        onTap: () {
-                          controller.updateSetting(
-                            settingId,
-                            encodeSettingValue(
-                              setting is OptionalSelectSetting
-                                  ? 'optionalString'
-                                  : 'string',
-                              select.options[i],
-                            ),
-                          );
-                          Navigator.of(ctx).pop();
-                        },
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: p.surfaceHigh,
-          borderRadius: BorderRadius.circular(14),
+    return AppDropdownTrigger<String>(
+      selected: current ?? '',
+      onSelected: (next) => controller.updateSetting(
+        settingId,
+        encodeSettingValue(
+          setting is OptionalSelectSetting ? 'optionalString' : 'string',
+          next.isEmpty ? null : next,
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: p.onSurfaceVariant,
-                ),
-              ),
-            ),
-            Text(
-              current != null ? select.labelFor(current) : 'Disabled',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: p.primary,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.unfold_more_rounded, size: 16, color: p.onSurfaceVariant),
-          ],
+      ),
+      items: [
+        if (setting is OptionalSelectSetting) const (value: '', label: 'None'),
+        for (var i = 0; i < select.options.length; i++)
+          (value: select.options[i], label: select.localizedOptions[i]),
+      ],
+      child: AppRow(
+        leading: M3EContainer(
+          Shapes.square,
+          width: 38,
+          height: 38,
+          color: cs.secondaryContainer,
+          child: _gestureDots(cs.onSecondaryContainer),
         ),
+        title: _cleanGestureTitle(label),
+        subtitle: current != null ? select.labelFor(current) : 'Disabled',
+        trailing:
+            Icon(Icons.unfold_more_rounded, size: 18, color: cs.onSurfaceVariant),
       ),
     );
   }
