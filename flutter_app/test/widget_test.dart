@@ -9,9 +9,11 @@ import 'package:openscq30_flutter/data/eq_import_parser.dart';
 import 'package:openscq30_flutter/data/openscq30_repository.dart';
 import 'package:openscq30_flutter/models/openscq30_models.dart';
 import 'package:openscq30_flutter/screens/app_shell.dart';
+import 'package:openscq30_flutter/screens/equalizer_screen.dart';
 import 'package:openscq30_flutter/screens/overview_screen.dart';
 import 'package:openscq30_flutter/state/app_controller.dart';
 import 'package:openscq30_flutter/state/theme_controller.dart';
+import 'package:openscq30_flutter/theme/ui_kit.dart';
 
 class _FlakyCodecSwitchRepo extends DemoFallbackRepository {
   bool dropOnNextSet = false;
@@ -535,6 +537,125 @@ void main() {
 
     controller.dispose();
   });
+
+  test('applyArtificialPreamp shifts all bands and clamps to range', () {
+    expect(
+      applyArtificialPreamp([30, 10, 0, -50], -20, min: -60, max: 60),
+      equals([10, -10, -20, -60]),
+    );
+    expect(
+      applyArtificialPreamp([45, 0, -20], 30, min: -60, max: 60),
+      equals([60, 30, 10]),
+    );
+  });
+
+  testWidgets(
+      'EqualizerScreen applies saved custom profile with string value and renders Preamp slider',
+      (tester) async {
+    final repo = _RecordingRepo();
+    final controller = AppController(repository: repo);
+    await controller.initialize(autoConnect: false, enablePolling: false);
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+
+    // Save a custom profile with distinct bands, then flatten so applying it changes bands.
+    await controller.updateSetting(
+      'volumeAdjustments',
+      encodeSettingValue('i16Vec', [30, 20, 10, 0, 0, 10, 20, 30]),
+    );
+    await controller.updateSetting(
+      'customEqualizerProfile',
+      encodeSettingValue('modifiableSelectCommand', {
+        'type': 'add',
+        'name': 'My V-Shape',
+      }),
+    );
+    await controller.updateSetting(
+      'volumeAdjustments',
+      encodeSettingValue('i16Vec', [0, 0, 0, 0, 0, 0, 0, 0]),
+    );
+    repo.recorded.clear();
+
+    await tester.pumpWidget(
+      MaterialApp(home: EqualizerScreen(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Preamp'), findsOneWidget);
+    expect(find.text('0.0 dB'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('My V-Shape'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('My V-Shape'));
+    await tester.pumpAndSettle();
+
+    expect(repo.recorded, isNotEmpty);
+    final call = repo.recorded.last;
+    expect(call.settingId, 'customEqualizerProfile');
+    expect(call.value['type'], 'string');
+    expect(call.value['value'], 'My V-Shape');
+
+    final eq =
+        controller.activeDevice!.setting('volumeAdjustments') as EqualizerSetting;
+    expect(eq.values, equals([30, 20, 10, 0, 0, 10, 20, 30]));
+
+    controller.dispose();
+  });
+
+  testWidgets('showAppSheet renders native M3 modal sheet with Flexible body',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => showAppSheet<void>(
+                context: ctx,
+                builder: (_) => const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Sheet Title'),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Text('Scrollable Body'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sheet Title'), findsOneWidget);
+    expect(find.text('Scrollable Body'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _RecordingRepo extends DemoFallbackRepository {
+  final recorded = <({String settingId, Map<String, dynamic> value})>[];
+
+  @override
+  Future<DeviceStateSnapshot> setSettings(
+    List<({String settingId, Map<String, dynamic> value})> entries,
+  ) {
+    recorded.addAll(entries);
+    return super.setSettings(entries);
+  }
 }
 
 class _OfflineRepo extends DemoFallbackRepository {

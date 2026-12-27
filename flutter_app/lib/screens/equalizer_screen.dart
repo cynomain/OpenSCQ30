@@ -8,6 +8,15 @@ import '../models/openscq30_models.dart';
 import '../state/app_controller.dart';
 import '../theme/ui_kit.dart';
 
+/// Shifts all equalizer bands uniformly by [offset], clamped to [min]..[max].
+List<int> applyArtificialPreamp(
+  List<int> baseBands,
+  int offset, {
+  required int min,
+  required int max,
+}) =>
+    [for (final v in baseBands) (v + offset).clamp(min, max)];
+
 class EqualizerScreen extends StatefulWidget {
   const EqualizerScreen({
     super.key,
@@ -25,6 +34,13 @@ class EqualizerScreen extends StatefulWidget {
 class _EqualizerScreenState extends State<EqualizerScreen> {
   List<int>? _draftBands;
   List<int>? _lastBackendBands;
+  List<int>? _preampBaseBands;
+  int _preampOffset = 0;
+
+  void _resetPreamp() {
+    _preampBaseBands = null;
+    _preampOffset = 0;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -71,12 +87,15 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
 
     if (eq is EqualizerSetting) {
       if (!listEquals(_lastBackendBands, eq.values)) {
+        final echoedDraft = listEquals(_draftBands, eq.values);
         _lastBackendBands = List<int>.of(eq.values);
         _draftBands = null;
+        if (!echoedDraft) _resetPreamp();
       }
     } else {
       _lastBackendBands = null;
       _draftBands = null;
+      _resetPreamp();
     }
 
     final bands = eq is EqualizerSetting
@@ -136,7 +155,10 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                       primary: false,
                       onPressed: () {
                         final flat = List<int>.filled(bands.length, 0);
-                        setState(() => _draftBands = flat);
+                        setState(() {
+                          _draftBands = flat;
+                          _resetPreamp();
+                        });
                         widget.controller.updateSetting(
                           'volumeAdjustments',
                           encodeSettingValue('i16Vec', flat),
@@ -181,12 +203,18 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                           onChanged: (nextVal) {
                             final updated = List<int>.from(bands);
                             updated[i] = nextVal;
-                            setState(() => _draftBands = updated);
+                            setState(() {
+                              _draftBands = updated;
+                              _resetPreamp();
+                            });
                           },
                           onChangeEnd: (nextVal) {
                             final updated = List<int>.from(bands);
                             updated[i] = nextVal;
-                            setState(() => _draftBands = updated);
+                            setState(() {
+                              _draftBands = updated;
+                              _resetPreamp();
+                            });
                             widget.controller.updateSetting(
                               'volumeAdjustments',
                               encodeSettingValue('i16Vec', updated),
@@ -197,6 +225,78 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                   ],
                 ),
               ),
+              if (!eq.readOnly) ...[
+                const SizedBox(height: 12),
+                // shortcut: Soundcore firmware has no hardware preamp register; shift all bands uniformly instead.
+                Row(
+                  children: [
+                    Text(
+                      'Preamp',
+                      style: tt.labelMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: AppSlider(
+                        value: _preampOffset.toDouble(),
+                        min: eq.spec.min.toDouble(),
+                        max: eq.spec.max.toDouble(),
+                        onChanged: (v) {
+                          final offset = v.round();
+                          final base = _preampBaseBands ?? List<int>.of(bands);
+                          final shifted = applyArtificialPreamp(
+                            base,
+                            offset,
+                            min: eq.spec.min,
+                            max: eq.spec.max,
+                          );
+                          setState(() {
+                            _preampBaseBands = base;
+                            _preampOffset = offset;
+                            _draftBands = shifted;
+                          });
+                        },
+                        onChangeEnd: (v) {
+                          final offset = v.round();
+                          final base = _preampBaseBands ?? List<int>.of(bands);
+                          final shifted = applyArtificialPreamp(
+                            base,
+                            offset,
+                            min: eq.spec.min,
+                            max: eq.spec.max,
+                          );
+                          setState(() {
+                            _preampBaseBands = base;
+                            _preampOffset = offset;
+                            _draftBands = shifted;
+                          });
+                          widget.controller.updateSetting(
+                            'volumeAdjustments',
+                            encodeSettingValue('i16Vec', shifted),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 52,
+                      child: Text(
+                        '${_preampOffset > 0 ? '+' : ''}${(_preampOffset / eq.spec.scale).toStringAsFixed(1)} dB',
+                        textAlign: TextAlign.end,
+                        style: tt.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: _preampOffset == 0
+                              ? cs.onSurfaceVariant
+                              : cs.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -234,7 +334,10 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                       color: Colors.transparent,
                       child: InkWell(
                         onTap: () {
-                          setState(() => _draftBands = null);
+                          setState(() {
+                            _draftBands = null;
+                            _resetPreamp();
+                          });
                           widget.controller.updateSetting(
                             'presetEqualizerProfile',
                             encodeSettingValue('optionalString', id),
@@ -337,15 +440,21 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                   selected:
                       customSetting.value == customSetting.select.options[i],
                   onPressed: () {
-                    setState(() => _draftBands = null);
+                    setState(() {
+                      _draftBands = null;
+                      _resetPreamp();
+                    });
                     widget.controller.updateSetting(
                       'customEqualizerProfile',
                       encodeSettingValue(
-                          'optionalString', customSetting.select.options[i]),
+                          'string', customSetting.select.options[i]),
                     );
                   },
                   onDeleted: () {
-                    setState(() => _draftBands = null);
+                    setState(() {
+                      _draftBands = null;
+                      _resetPreamp();
+                    });
                     widget.controller.updateSetting(
                       'customEqualizerProfile',
                       encodeSettingValue('modifiableSelectCommand', {
@@ -590,7 +699,10 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                         label: 'Apply',
                         primary: !hasNativeImport,
                         onPressed: () {
-                          setState(() => _draftBands = previewBands);
+                          setState(() {
+                            _draftBands = previewBands;
+                            _resetPreamp();
+                          });
                           widget.controller.updateSetting(
                             'volumeAdjustments',
                             encodeSettingValue('i16Vec', previewBands),

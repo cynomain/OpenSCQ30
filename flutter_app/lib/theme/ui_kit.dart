@@ -720,28 +720,37 @@ class _AppSpringBounceState extends State<AppSpringBounce>
   }
 }
 
-/// Presents a Material 3 Expressive modal bottom sheet powered by
-/// [showM3EModalBottomSheet].
+/// Presents a Material 3 modal bottom sheet with 28dp top corners, drag handle,
+/// and proper keyboard / safe-area insets.
+/// shortcut: bypasses m3e_core's M3EBottomSheet (which renders an un-animated
+/// square overshoot slab and double-animates over showModalBottomSheet); revisit
+/// if m3e_core fixes M3EBottomSheet's layout.
 Future<T?> showAppSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
 }) {
-  return showM3EModalBottomSheet<T>(
+  final cs = Theme.of(context).colorScheme;
+  return showModalBottomSheet<T>(
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: true,
+    backgroundColor: cs.surfaceContainerLow,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    clipBehavior: Clip.antiAlias,
     constraints: const BoxConstraints(maxWidth: 560),
     builder: (ctx) => ScrollConfiguration(
       behavior: ScrollConfiguration.of(ctx).copyWith(scrollbars: false),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          4,
-          20,
-          20 + MediaQuery.viewInsetsOf(ctx).bottom,
-        ),
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
         child: SafeArea(
           top: false,
-          child: builder(ctx),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: builder(ctx),
+          ),
         ),
       ),
     ),
