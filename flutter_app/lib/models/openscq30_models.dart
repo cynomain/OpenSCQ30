@@ -361,6 +361,28 @@ class DeviceStateSnapshot {
     return null;
   }
 
+  static const _parentToggleFor = <String, String>{
+    'limitHighVolumeDbLimit': 'limitHighVolume',
+    'limitHighVolumeRefreshRate': 'limitHighVolume',
+    'spatialAudioMode': 'spatialAudio',
+    'spatialAudioMusicMode': 'spatialAudio',
+    'dualConnectionsDevices': 'dualConnections',
+    'autoPlayPause': 'wearingDetection',
+    'wearingTone': 'wearingDetection',
+  };
+
+  /// Returns false when the device is disconnected or a parent toggle gating
+  /// [settingId] is currently turned off.
+  bool isSettingAvailable(String settingId) {
+    if (!isConnected) return false;
+    final parentId = _parentToggleFor[settingId];
+    if (parentId != null) {
+      final parent = setting(parentId);
+      if (parent is ToggleSetting && !parent.value) return false;
+    }
+    return true;
+  }
+
   String titleForSetting(String settingId) =>
       settingTitles[settingId] ?? _humanizeCamel(settingId);
 

@@ -15,9 +15,11 @@ class QuickPresetsSection extends StatelessWidget {
     final device = controller.activeDevice;
     if (device == null) return const SizedBox.shrink();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return AppDisabledOverlay(
+      enabled: device.isConnected,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
         Row(
           children: [
             Expanded(
@@ -74,6 +76,7 @@ class QuickPresetsSection extends StatelessWidget {
             ],
           ),
       ],
+      ),
     );
   }
 

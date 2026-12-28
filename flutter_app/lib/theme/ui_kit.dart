@@ -756,3 +756,28 @@ Future<T?> showAppSheet<T>({
     ),
   );
 }
+
+/// Dims and blocks interaction on settings when the device is disconnected
+/// or a parent toggle disables them.
+class AppDisabledOverlay extends StatelessWidget {
+  const AppDisabledOverlay({
+    super.key,
+    required this.enabled,
+    required this.child,
+  });
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !enabled,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 180),
+        opacity: enabled ? 1.0 : 0.42,
+        child: child,
+      ),
+    );
+  }
+}

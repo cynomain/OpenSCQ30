@@ -109,17 +109,20 @@ class _ButtonControlsViewState extends State<ButtonControlsView> {
               child: child,
             ),
           ),
-          child: AppGroupedColumn(
+          child: AppDisabledOverlay(
             key: ValueKey(_rightSelected),
-            children: [
-              for (final e in activeEntries)
-                _GestureRow(
-                  settingId: e.key,
-                  setting: e.value,
-                  device: device,
-                  controller: widget.controller,
-                ),
-            ],
+            enabled: device.isConnected,
+            child: AppGroupedColumn(
+              children: [
+                for (final e in activeEntries)
+                  _GestureRow(
+                    settingId: e.key,
+                    setting: e.value,
+                    device: device,
+                    controller: widget.controller,
+                  ),
+              ],
+            ),
           ),
         ),
         if (sharedGestures.isNotEmpty) ...[
@@ -245,18 +248,21 @@ class _CategorySettingsList extends StatelessWidget {
           AppGroupedColumn(
             children: [
               for (final e in toggles)
-                AppRow(
-                  leading: AppIconBadge(icon: iconForSettingId(e.key)),
-                  title: device.titleForSetting(e.key),
-                  onTap: () => controller.updateSetting(
-                    e.key,
-                    encodeSettingValue('bool', !e.value.value),
-                  ),
-                  trailing: AppSwitch(
-                    value: e.value.value,
-                    onChanged: (v) => controller.updateSetting(
+                AppDisabledOverlay(
+                  enabled: device.isSettingAvailable(e.key),
+                  child: AppRow(
+                    leading: AppIconBadge(icon: iconForSettingId(e.key)),
+                    title: device.titleForSetting(e.key),
+                    onTap: () => controller.updateSetting(
                       e.key,
-                      encodeSettingValue('bool', v),
+                      encodeSettingValue('bool', !e.value.value),
+                    ),
+                    trailing: AppSwitch(
+                      value: e.value.value,
+                      onChanged: (v) => controller.updateSetting(
+                        e.key,
+                        encodeSettingValue('bool', v),
+                      ),
                     ),
                   ),
                 ),
@@ -267,7 +273,10 @@ class _CategorySettingsList extends StatelessWidget {
           AppGroupedColumn(
             children: [
               for (final e in others)
-                _buildSettingRow(context, device, e.key, e.value),
+                AppDisabledOverlay(
+                  enabled: device.isSettingAvailable(e.key),
+                  child: _buildSettingRow(context, device, e.key, e.value),
+                ),
             ],
           ),
         ],

@@ -46,12 +46,14 @@ class AmbientSoundCard extends StatelessWidget {
         ancMode.value.toLowerCase().contains('manual') ||
         ancMode.value.toLowerCase().contains('custom');
 
-    return AppCard(
-      padding: const EdgeInsets.all(18),
-      child: AnimatedSize(
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-        alignment: Alignment.topCenter,
+    return AppDisabledOverlay(
+      enabled: device.isConnected,
+      child: AppCard(
+        padding: const EdgeInsets.all(18),
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -227,6 +229,7 @@ class AmbientSoundCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
       ),
     );
   }

@@ -15,6 +15,7 @@ import 'package:openscq30_flutter/screens/overview_screen.dart';
 import 'package:openscq30_flutter/state/app_controller.dart';
 import 'package:openscq30_flutter/state/theme_controller.dart';
 import 'package:openscq30_flutter/theme/ui_kit.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _FlakyCodecSwitchRepo extends DemoFallbackRepository {
   bool dropOnNextSet = false;
@@ -686,6 +687,133 @@ void main() {
 
     expect(find.textContaining('Pairing failed'), findsOneWidget);
     expect(find.text('Pair'), findsNWidgets(2));
+
+    controller.dispose();
+  });
+
+  test('isSettingAvailable gates on connection and parent toggles', () {
+    DeviceStateSnapshot makeSnap({
+      required bool connected,
+      required bool limitVol,
+      required bool spatial,
+    }) =>
+        DeviceStateSnapshot(
+          macAddress: '00:11:22:33:44:55',
+          model: 'SoundcoreA3947',
+          modelName: 'Liberty 4 NC',
+          isConnected: connected,
+          revision: 1,
+          categories: {
+            'limitHighVolume': {
+              'limitHighVolume': ToggleSetting(value: limitVol),
+              'limitHighVolumeDbLimit':
+                  const RangeSetting(min: 80, max: 100, step: 5, value: 85),
+              'limitHighVolumeRefreshRate': const SelectSetting(
+                select: SelectOptions(
+                  options: ['RealTime'],
+                  localizedOptions: ['Real Time'],
+                ),
+                value: 'RealTime',
+              ),
+            },
+            'equalizer': {
+              'spatialAudio': ToggleSetting(value: spatial),
+              'spatialAudioMode': const SelectSetting(
+                select: SelectOptions(
+                  options: ['Music'],
+                  localizedOptions: ['Music'],
+                ),
+                value: 'Music',
+              ),
+            },
+          },
+          categoryTitles: const {},
+          settingTitles: const {},
+          quickPresets: const [],
+        );
+
+    final disconnected =
+        makeSnap(connected: false, limitVol: true, spatial: true);
+    expect(disconnected.isSettingAvailable('limitHighVolume'), isFalse);
+    expect(disconnected.isSettingAvailable('limitHighVolumeDbLimit'), isFalse);
+    expect(disconnected.isSettingAvailable('spatialAudioMode'), isFalse);
+
+    final togglesOff =
+        makeSnap(connected: true, limitVol: false, spatial: false);
+    expect(togglesOff.isSettingAvailable('limitHighVolume'), isTrue);
+    expect(togglesOff.isSettingAvailable('limitHighVolumeDbLimit'), isFalse);
+    expect(
+        togglesOff.isSettingAvailable('limitHighVolumeRefreshRate'), isFalse);
+    expect(togglesOff.isSettingAvailable('spatialAudio'), isTrue);
+    expect(togglesOff.isSettingAvailable('spatialAudioMode'), isFalse);
+
+    final togglesOn = makeSnap(connected: true, limitVol: true, spatial: true);
+    expect(togglesOn.isSettingAvailable('limitHighVolumeDbLimit'), isTrue);
+    expect(togglesOn.isSettingAvailable('spatialAudioMode'), isTrue);
+  });
+
+  testWidgets('EqualizerScreen persists preamp and edits saved custom profiles',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'eq_preamp_offset_00:11:22:33:44:55': -20,
+      'eq_preamp_base_00:11:22:33:44:55': [
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+      ],
+    });
+
+    final repo = _RecordingRepo();
+    final controller = AppController(repository: repo);
+    await controller.initialize(autoConnect: false, enablePolling: false);
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+    // Match persisted preamp shifted bands (-2.0 dB = -20) + save a custom profile.
+    await controller.updateSetting(
+      'volumeAdjustments',
+      encodeSettingValue('i16Vec', const [-20, -20, -20, -20, -20, -20, -20, -20]),
+    );
+    await controller.updateSetting(
+      'customEqualizerProfile',
+      encodeSettingValue('modifiableSelectCommand', {
+        'type': 'add',
+        'name': 'Old Name',
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EqualizerScreen(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Persisted preamp should be restored from SharedPreferences.
+    expect(find.text('-2.0 dB'), findsOneWidget);
+
+    // Scroll down to Custom Profiles and open Edit sheet.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Old Name'), findsOneWidget);
+    await tester.tap(find.byTooltip('Edit profile').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit Profile'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Renamed EQ');
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Renamed EQ'), findsOneWidget);
+    expect(find.text('Old Name'), findsNothing);
 
     controller.dispose();
   });
