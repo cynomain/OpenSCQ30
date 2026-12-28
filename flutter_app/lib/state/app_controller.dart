@@ -294,7 +294,7 @@ class AppController extends ChangeNotifier {
     return _repo.listDevices(model, isDemo: isDemo);
   }
 
-  Future<void> pairAndConnect({
+  Future<bool> pairAndConnect({
     required String macAddress,
     required String model,
     required bool isDemo,
@@ -309,18 +309,20 @@ class AppController extends ChangeNotifier {
       await _repo.pair(
         PairedDevice(macAddress: macAddress, model: model, isDemo: isDemo),
       );
-      if (_disposed || gen != _connGen) return;
+      if (_disposed || gen != _connGen) return false;
       _pairedDevices = await _repo.pairedDevices();
-      if (_disposed || gen != _connGen) return;
+      if (_disposed || gen != _connGen) return false;
       final snapshot = await _repo.connect(macAddress);
-      if (_disposed || gen != _connGen) return;
+      if (_disposed || gen != _connGen) return false;
       _activeDevice = snapshot;
       _lastRevision = snapshot.revision;
       _syncAndroidNotification();
       _flushPendingAmbientMode();
+      return true;
     } catch (e) {
-      if (_disposed || gen != _connGen) return;
+      if (_disposed || gen != _connGen) return false;
       _errorMessage = 'Pairing failed: $e';
+      return false;
     } finally {
       if (gen == _connGen) {
         _isBusy = false;
@@ -500,15 +502,34 @@ class AppController extends ChangeNotifier {
     _androidEventsSub = AndroidRfcommChannel.inboundEvents.listen((event) {
       if (event['type'] == 'setAmbientMode' && event['mode'] is String) {
         setAmbientModeByKind(event['mode'] as String);
+      } else if (event['type'] == 'activatePreset' && event['name'] is String) {
+        _activatePresetFromSystem(event['name'] as String);
       }
     });
   }
 
+  String? _pendingPresetName;
+
+  Future<void> _activatePresetFromSystem(String name) async {
+    final device = _activeDevice;
+    if (device == null || !device.isConnected) {
+      _pendingPresetName = name;
+      return;
+    }
+    await activateQuickPreset(name);
+  }
+
   void _flushPendingAmbientMode() {
     final pending = _pendingAmbientMode;
-    if (pending == null) return;
-    _pendingAmbientMode = null;
-    unawaited(setAmbientModeByKind(pending));
+    if (pending != null) {
+      _pendingAmbientMode = null;
+      unawaited(setAmbientModeByKind(pending));
+    }
+    final pendingPreset = _pendingPresetName;
+    if (pendingPreset != null) {
+      _pendingPresetName = null;
+      unawaited(activateQuickPreset(pendingPreset));
+    }
   }
 
   /// Switches the active device's ambient sound mode by normalized kind
@@ -547,6 +568,22 @@ class AppController extends ChangeNotifier {
     return '';
   }
 
+  String _eqLabelOf(DeviceStateSnapshot d) {
+    final spatialToggle = d.setting('spatialAudio');
+    if (spatialToggle is ToggleSetting && spatialToggle.value) {
+      return 'Spatial Audio';
+    }
+    final eqPreset = d.setting('presetEqualizerProfile');
+    if (eqPreset is PresetEqSelectSetting && eqPreset.value != null) {
+      return eqPreset.select.labelFor(eqPreset.value!);
+    }
+    final customEq = d.setting('customEqualizerProfile');
+    if (customEq is ModifiableSelectSetting && customEq.value != null) {
+      return customEq.select.labelFor(customEq.value!);
+    }
+    return '';
+  }
+
   void _syncAndroidNotification() {
     if (!AndroidRfcommChannel.isSupported) return;
     final d = _activeDevice;
@@ -565,23 +602,38 @@ class AppController extends ChangeNotifier {
     final right = d.setting('batteryLevelRight');
     final caseBat = d.setting('caseBatteryLevel');
     final single = d.setting('batteryLevel');
+    String batteryLeft = '';
+    String batteryRight = '';
+    String batteryCase = '';
+    String batterySingle = '';
     if (left is InformationSetting && right is InformationSetting) {
-      batteryParts.add('L ${left.translatedValue} • R ${right.translatedValue}');
+      batteryLeft = left.translatedValue;
+      batteryRight = right.translatedValue;
+      batteryParts.add('L $batteryLeft • R $batteryRight');
       if (caseBat is InformationSetting) {
-        batteryParts.add('Case ${caseBat.translatedValue}');
+        batteryCase = caseBat.translatedValue;
+        batteryParts.add('Case $batteryCase');
       }
     } else if (single is InformationSetting) {
-      batteryParts.add('Battery ${single.translatedValue}');
+      batterySingle = single.translatedValue;
+      batteryParts.add('Battery $batterySingle');
     }
     final ambient = d.setting('ambientSoundMode');
     final ambientKind =
         ambient is SelectSetting ? _ambientKindOf(ambient.value) : '';
+    final presets = d.quickPresets.take(3).map((p) => p.name).toList();
     AndroidRfcommChannel.syncSystemSurfaces(
       connected: true,
       deviceName: d.modelName,
       batteryText: batteryParts.join(' • '),
       ambientMode: ambientKind,
       liveNotification: _liveNotificationEnabled,
+      batteryLeft: batteryLeft,
+      batteryRight: batteryRight,
+      batteryCase: batteryCase,
+      batterySingle: batterySingle,
+      eqLabel: _eqLabelOf(d),
+      quickPresets: presets,
     );
   }
 

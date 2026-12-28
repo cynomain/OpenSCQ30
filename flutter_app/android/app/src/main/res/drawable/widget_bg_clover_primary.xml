@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <!-- M3E expressive 4-leaf clover / scallop silhouette -->
+    <path
+        android:fillColor="@color/widget_primary"
+        android:pathData="M50,2 C62,2 71,6 77,12 C83,18 88,24 91,31 C95,39 98,44 98,50 C98,56 95,61 91,69 C88,76 83,82 77,88 C71,94 62,98 50,98 C38,98 29,94 23,88 C17,82 12,76 9,69 C5,61 2,56 2,50 C2,44 5,39 9,31 C12,24 17,18 23,12 C29,6 38,2 50,2 Z" />
+</vector>

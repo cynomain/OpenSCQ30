@@ -548,6 +548,9 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
   final _searchController = TextEditingController();
   List<ConnectionDescriptor> _discovered = const [];
   bool _scanning = false;
+  String? _scanError;
+  String? _pairingMac;
+  String? _pairError;
   int _scanGen = 0;
 
   @override
@@ -560,25 +563,101 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
     setState(() {
       _selectedModel = model;
       _discovered = const [];
+      _scanError = null;
+      _pairError = null;
     });
     _scan();
+  }
+
+  void _backToModels() {
+    if (_pairingMac != null) return;
+    _scanGen++;
+    setState(() {
+      _selectedModel = null;
+      _scanning = false;
+      _scanError = null;
+      _pairError = null;
+    });
+  }
+
+  int _matchRank(ConnectionDescriptor d, DeviceModelInfo model) {
+    final name = d.name.toLowerCase();
+    final modelName = model.name.toLowerCase();
+    final modelCode = model.model.replaceFirst('Soundcore', '').toLowerCase();
+    if (name.contains(modelName) ||
+        (modelCode.length >= 4 && name.contains(modelCode))) {
+      return 0;
+    }
+    if (name.contains('soundcore') || name.contains('anker')) {
+      return 1;
+    }
+    return 2;
   }
 
   Future<void> _scan() async {
     final model = _selectedModel;
     if (model == null) return;
     final gen = ++_scanGen;
-    setState(() => _scanning = true);
+    setState(() {
+      _scanning = true;
+      _scanError = null;
+    });
     try {
       final results = await widget.appController.discoverDevices(
         model.model,
         isDemo: _isDemo,
       );
-      if (mounted && gen == _scanGen) setState(() => _discovered = results);
-    } catch (_) {
-      if (mounted && gen == _scanGen) setState(() => _discovered = const []);
+      if (!mounted || gen != _scanGen) return;
+      final sorted = List<ConnectionDescriptor>.of(results)
+        ..sort((a, b) {
+          final cmp = _matchRank(a, model).compareTo(_matchRank(b, model));
+          return cmp != 0
+              ? cmp
+              : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+      setState(() {
+        _discovered = sorted;
+        if (sorted.isEmpty &&
+            !_isDemo &&
+            widget.appController.errorMessage != null) {
+          _scanError = widget.appController.errorMessage;
+        }
+      });
+    } catch (e) {
+      if (mounted && gen == _scanGen) {
+        setState(() {
+          _discovered = const [];
+          _scanError = e.toString();
+        });
+      }
     } finally {
       if (mounted && gen == _scanGen) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _pairDevice(
+    ConnectionDescriptor d,
+    DeviceModelInfo selected,
+  ) async {
+    if (_pairingMac != null) return;
+    setState(() {
+      _pairingMac = d.macAddress;
+      _pairError = null;
+    });
+    final ok = await widget.appController.pairAndConnect(
+      macAddress: d.macAddress,
+      model: selected.model,
+      isDemo: _isDemo,
+    );
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _pairingMac = null;
+        _pairError = widget.appController.errorMessage ??
+            'Failed to connect to ${d.name}. Make sure it is powered on and nearby.';
+      });
     }
   }
 
@@ -612,6 +691,15 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
             onChanged: (v) => setState(() => _modelQuery = v),
             decoration: InputDecoration(
               prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: _modelQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _modelQuery = '');
+                      },
+                    ),
               hintText:
                   'Search ${widget.appController.models.length} models (Q30, Liberty 4...)',
               filled: true,
@@ -655,99 +743,128 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
       );
     }
 
+    final isPairing = _pairingMac != null;
+    final inlineError = _pairError ?? _scanError;
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) setState(() => _selectedModel = null);
+        if (!didPop) _backToModels();
       },
       child: SingleChildScrollView(
         child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back_rounded),
-                onPressed: () => setState(() => _selectedModel = null),
-              ),
-              Expanded(
-                child: Text(
-                  selected.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  onPressed: isPairing ? null : _backToModels,
                 ),
+                Expanded(
+                  child: Text(
+                    selected.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                AppButton(
+                  label: 'Refresh',
+                  icon: Icons.refresh_rounded,
+                  primary: false,
+                  onPressed: (_scanning || isPairing) ? null : _scan,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: AppSegmentedSwitch<bool>(
+                value: _isDemo,
+                segments: const [
+                  (
+                    value: false,
+                    label: 'Bluetooth',
+                    icon: Icons.bluetooth_rounded,
+                  ),
+                  (
+                    value: true,
+                    label: 'Demo Mode',
+                    icon: Icons.science_rounded,
+                  ),
+                ],
+                onChanged: (v) {
+                  if (isPairing) return;
+                  setState(() {
+                    _isDemo = v;
+                    _pairError = null;
+                  });
+                  _scan();
+                },
               ),
-              AppButton(
-                label: 'Refresh',
-                icon: Icons.refresh_rounded,
-                primary: false,
-                onPressed: _scanning ? null : _scan,
+            ),
+            if (inlineError != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: cs.errorContainer,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(
+                  inlineError,
+                  style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
+                ),
               ),
             ],
-          ),
-          const SizedBox(height: 12),
-          Center(
-            child: AppSegmentedSwitch<bool>(
-              value: _isDemo,
-              segments: const [
-                (
-                  value: false,
-                  label: 'Bluetooth',
-                  icon: Icons.bluetooth_rounded,
+            const SizedBox(height: 14),
+            if (_scanning)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 20),
+                child: Center(child: M3EContainedLoadingIndicator()),
+              )
+            else if (_discovered.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  _isDemo
+                      ? 'No demo devices available.'
+                      : 'No connected Bluetooth devices found. Connect your headphones in system Bluetooth settings first.',
+                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
-                (
-                  value: true,
-                  label: 'Demo Mode',
-                  icon: Icons.science_rounded,
-                ),
-              ],
-              onChanged: (v) {
-                setState(() => _isDemo = v);
-                _scan();
-              },
-            ),
-          ),
-          const SizedBox(height: 14),
-          if (_scanning)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Center(child: M3EContainedLoadingIndicator()),
-            )
-          else if (_discovered.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(
-                _isDemo
-                    ? 'No demo devices available.'
-                    : 'No connected Bluetooth devices found. Connect your headphones in system Bluetooth settings first.',
-                style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-              ),
-            )
-          else
-            AppGroupedColumn(
-              children: [
-                for (final d in _discovered)
-                  AppRow(
-                    title: d.name,
-                    subtitle: d.macAddress,
-                    trailing: AppButton(
-                      label: 'Pair',
-                      onPressed: () async {
-                        await widget.appController.pairAndConnect(
-                          macAddress: d.macAddress,
-                          model: selected.model,
-                          isDemo: _isDemo,
-                        );
-                        if (context.mounted) Navigator.of(context).pop();
-                      },
+              )
+            else
+              AppGroupedColumn(
+                children: [
+                  for (final d in _discovered)
+                    AppRow(
+                      title: d.name,
+                      subtitle: _matchRank(d, selected) < 2 && !_isDemo
+                          ? '${d.macAddress} • Suggested'
+                          : d.macAddress,
+                      trailing: _pairingMac == d.macAddress
+                          ? const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 12),
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2.2),
+                              ),
+                            )
+                          : AppButton(
+                              label: 'Pair',
+                              onPressed: isPairing
+                                  ? null
+                                  : () => _pairDevice(d, selected),
+                            ),
                     ),
-                  ),
-              ],
-            ),
-        ],
-      ),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }

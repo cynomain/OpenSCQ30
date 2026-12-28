@@ -9,6 +9,7 @@ import 'package:openscq30_flutter/data/eq_import_parser.dart';
 import 'package:openscq30_flutter/data/openscq30_repository.dart';
 import 'package:openscq30_flutter/models/openscq30_models.dart';
 import 'package:openscq30_flutter/screens/app_shell.dart';
+import 'package:openscq30_flutter/screens/devices_screen.dart';
 import 'package:openscq30_flutter/screens/equalizer_screen.dart';
 import 'package:openscq30_flutter/screens/overview_screen.dart';
 import 'package:openscq30_flutter/state/app_controller.dart';
@@ -644,6 +645,70 @@ void main() {
     expect(find.text('Scrollable Body'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'add-device sheet sorts Soundcore matches first and stays open on pair error',
+      (tester) async {
+    final repo = _OnboardingFailRepo();
+    final controller = AppController(repository: repo);
+    await controller.initialize(autoConnect: false, enablePolling: false);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => showAddDeviceSheet(ctx, controller),
+              child: const Text('Add'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Select Your Model'), findsOneWidget);
+    await tester.tap(find.text('Soundcore Liberty 4 NC'));
+    await tester.pumpAndSettle();
+
+    // Matching model should be tagged Suggested and sorted above unrelated devices.
+    final suggestedFinder = find.textContaining('Suggested');
+    expect(suggestedFinder, findsOneWidget);
+    final suggestedY = tester.getTopLeft(suggestedFinder).dy;
+    final watchY = tester.getTopLeft(find.text('Galaxy Watch')).dy;
+    expect(suggestedY, lessThan(watchY));
+
+    // Failing pairAndConnect must keep the sheet open and show the error inline.
+    await tester.tap(find.text('Pair').first);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Pairing failed'), findsOneWidget);
+    expect(find.text('Pair'), findsNWidgets(2));
+
+    controller.dispose();
+  });
+}
+
+class _OnboardingFailRepo extends DemoFallbackRepository {
+  @override
+  Future<List<ConnectionDescriptor>> listDevices(
+    String model, {
+    required bool isDemo,
+  }) async =>
+      const [
+        ConnectionDescriptor(name: 'Galaxy Watch', macAddress: '11:22:33:44:55:66'),
+        ConnectionDescriptor(
+          name: 'Soundcore Liberty 4 NC',
+          macAddress: 'AA:BB:CC:DD:EE:FF',
+        ),
+      ];
+
+  @override
+  Future<DeviceStateSnapshot> connect(String macAddress) async {
+    throw StateError('RFCOMM unavailable');
+  }
 }
 
 class _RecordingRepo extends DemoFallbackRepository {

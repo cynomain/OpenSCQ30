@@ -45,10 +45,22 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private val presetActionCallback: (String) -> Unit = { name ->
+        mainHandler.post {
+            val sink = eventSink
+            if (sink != null) {
+                sink.success(mapOf("type" to "activatePreset", "name" to name))
+            } else {
+                OpenScSystemBridge.pendingPresetAction = name
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         OpenScSystemBridge.createNotificationChannel(this)
         OpenScSystemBridge.onAmbientAction = ambientActionCallback
+        OpenScSystemBridge.onPresetAction = presetActionCallback
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -59,6 +71,13 @@ class MainActivity : FlutterActivity() {
                         OpenScSystemBridge.pendingAmbientAction = null
                         mainHandler.post {
                             events?.success(mapOf("type" to "setAmbientMode", "mode" to pending))
+                        }
+                    }
+                    val pendingPreset = OpenScSystemBridge.pendingPresetAction
+                    if (pendingPreset != null) {
+                        OpenScSystemBridge.pendingPresetAction = null
+                        mainHandler.post {
+                            events?.success(mapOf("type" to "activatePreset", "name" to pendingPreset))
                         }
                     }
                 }
@@ -91,12 +110,20 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "syncSystemSurfaces" -> {
+                        val presets = (call.argument<List<*>>("quickPresets") ?: emptyList<Any>())
+                            .mapNotNull { it as? String }
                         val state = OpenScSurfaceState(
                             connected = call.argument<Boolean>("connected") ?: false,
                             deviceName = call.argument<String>("deviceName") ?: "OpenSC",
                             batteryText = call.argument<String>("batteryText") ?: "",
                             ambientMode = call.argument<String>("ambientMode") ?: "",
                             liveNotification = call.argument<Boolean>("liveNotification") ?: false,
+                            batteryLeft = call.argument<String>("batteryLeft") ?: "",
+                            batteryRight = call.argument<String>("batteryRight") ?: "",
+                            batteryCase = call.argument<String>("batteryCase") ?: "",
+                            batterySingle = call.argument<String>("batterySingle") ?: "",
+                            eqLabel = call.argument<String>("eqLabel") ?: "",
+                            quickPresets = presets,
                         )
                         OpenScSystemBridge.syncAllSurfaces(this, state)
                         result.success(true)
@@ -360,6 +387,9 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         if (OpenScSystemBridge.onAmbientAction === ambientActionCallback) {
             OpenScSystemBridge.onAmbientAction = null
+        }
+        if (OpenScSystemBridge.onPresetAction === presetActionCallback) {
+            OpenScSystemBridge.onPresetAction = null
         }
         val queued = pendingPermissionResults.toList()
         pendingPermissionResults.clear()

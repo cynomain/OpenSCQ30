@@ -22,6 +22,12 @@ data class OpenScSurfaceState(
     val batteryText: String,
     val ambientMode: String, // "anc" | "normal" | "transparency" | ""
     val liveNotification: Boolean,
+    val batteryLeft: String = "",
+    val batteryRight: String = "",
+    val batteryCase: String = "",
+    val batterySingle: String = "",
+    val eqLabel: String = "",
+    val quickPresets: List<String> = emptyList(),
 )
 
 object OpenScSystemBridge {
@@ -32,13 +38,21 @@ object OpenScSystemBridge {
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
     const val ACTION_SET_AMBIENT = "com.cynomain.opensc.ACTION_SET_AMBIENT"
+    const val ACTION_ACTIVATE_PRESET = "com.cynomain.opensc.ACTION_ACTIVATE_PRESET"
     const val EXTRA_MODE = "mode"
+    const val EXTRA_PRESET_NAME = "presetName"
 
     @Volatile
     var onAmbientAction: ((String) -> Unit)? = null
 
     @Volatile
     var pendingAmbientAction: String? = null
+
+    @Volatile
+    var onPresetAction: ((String) -> Unit)? = null
+
+    @Volatile
+    var pendingPresetAction: String? = null
 
     fun saveState(context: Context, state: OpenScSurfaceState) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -47,17 +61,31 @@ object OpenScSystemBridge {
             .putString("batteryText", state.batteryText)
             .putString("ambientMode", state.ambientMode)
             .putBoolean("liveNotification", state.liveNotification)
+            .putString("batteryLeft", state.batteryLeft)
+            .putString("batteryRight", state.batteryRight)
+            .putString("batteryCase", state.batteryCase)
+            .putString("batterySingle", state.batterySingle)
+            .putString("eqLabel", state.eqLabel)
+            .putString("quickPresets", state.quickPresets.joinToString("\n"))
             .apply()
     }
 
     fun loadState(context: Context): OpenScSurfaceState {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val presetsRaw = p.getString("quickPresets", "") ?: ""
+        val presets = if (presetsRaw.isBlank()) emptyList() else presetsRaw.split("\n").filter { it.isNotBlank() }
         return OpenScSurfaceState(
             connected = p.getBoolean("connected", false),
             deviceName = p.getString("deviceName", "OpenSC") ?: "OpenSC",
             batteryText = p.getString("batteryText", "") ?: "",
             ambientMode = p.getString("ambientMode", "") ?: "",
             liveNotification = p.getBoolean("liveNotification", false),
+            batteryLeft = p.getString("batteryLeft", "") ?: "",
+            batteryRight = p.getString("batteryRight", "") ?: "",
+            batteryCase = p.getString("batteryCase", "") ?: "",
+            batterySingle = p.getString("batterySingle", "") ?: "",
+            eqLabel = p.getString("eqLabel", "") ?: "",
+            quickPresets = presets,
         )
     }
 
@@ -83,8 +111,21 @@ object OpenScSystemBridge {
             cb(mode)
             return
         }
-        // App process was background-killed: store pending action and open MainActivity.
         pendingAmbientAction = mode
+        launchMainActivity(context)
+    }
+
+    fun dispatchPresetAction(context: Context, presetName: String) {
+        val cb = onPresetAction
+        if (cb != null) {
+            cb(presetName)
+            return
+        }
+        pendingPresetAction = presetName
+        launchMainActivity(context)
+    }
+
+    private fun launchMainActivity(context: Context) {
         val launch = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -105,6 +146,23 @@ object OpenScSystemBridge {
         val intent = Intent(context, OpenScActionReceiver::class.java).apply {
             action = ACTION_SET_AMBIENT
             putExtra(EXTRA_MODE, mode)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    fun presetActionPendingIntent(
+        context: Context,
+        presetName: String,
+        requestCode: Int,
+    ): PendingIntent {
+        val intent = Intent(context, OpenScActionReceiver::class.java).apply {
+            action = ACTION_ACTIVATE_PRESET
+            putExtra(EXTRA_PRESET_NAME, presetName)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -217,8 +275,15 @@ object OpenScSystemBridge {
 
 class OpenScActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != OpenScSystemBridge.ACTION_SET_AMBIENT) return
-        val mode = intent.getStringExtra(OpenScSystemBridge.EXTRA_MODE) ?: return
-        OpenScSystemBridge.dispatchAmbientAction(context, mode)
+        when (intent?.action) {
+            OpenScSystemBridge.ACTION_SET_AMBIENT -> {
+                val mode = intent.getStringExtra(OpenScSystemBridge.EXTRA_MODE) ?: return
+                OpenScSystemBridge.dispatchAmbientAction(context, mode)
+            }
+            OpenScSystemBridge.ACTION_ACTIVATE_PRESET -> {
+                val name = intent.getStringExtra(OpenScSystemBridge.EXTRA_PRESET_NAME) ?: return
+                OpenScSystemBridge.dispatchPresetAction(context, name)
+            }
+        }
     }
 }

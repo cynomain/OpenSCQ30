@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">Quick ANC, Normal, and Transparency controls for your Soundcore headphones</string>
+    <string name="widget_description">Adaptive ANC, Normal, and Transparency controls for your Soundcore headphones</string>
+    <string name="widget_toggle_description">Expressive 1x1 quick toggle to cycle ANC, Normal, and Transparency</string>
+    <string name="widget_pill_description">Slim M3E floating pill bar for one-tap ANC, Normal, and Transparency switching</string>
+    <string name="widget_battery_description">Live Left, Right, and Case battery levels in expressive Material 3 cards</string>
+    <string name="widget_dashboard_description">All-in-one M3E hub with battery, ambient sound modes, EQ status, and Quick Presets</string>
 </resources>

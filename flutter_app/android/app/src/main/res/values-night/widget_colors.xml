@@ -6,6 +6,10 @@
     <color name="widget_on_primary">#FF12205E</color>
     <color name="widget_primary_container">#FF2B3B7E</color>
     <color name="widget_on_primary_container">#FFDCE1FF</color>
+    <color name="widget_secondary_container">#FF3A3F52</color>
+    <color name="widget_on_secondary_container">#FFDFE2F4</color>
+    <color name="widget_tertiary_container">#FF563B5C</color>
+    <color name="widget_on_tertiary_container">#FFFAD8FD</color>
     <color name="widget_on_surface">#FFF1F3FA</color>
     <color name="widget_on_surface_variant">#FFB6BCD0</color>
 </resources>

@@ -94,6 +94,12 @@ class AndroidRfcommChannel {
     required String batteryText,
     required String ambientMode,
     required bool liveNotification,
+    String batteryLeft = '',
+    String batteryRight = '',
+    String batteryCase = '',
+    String batterySingle = '',
+    String eqLabel = '',
+    List<String> quickPresets = const [],
   }) async {
     if (!isSupported) return;
     try {
@@ -103,6 +109,12 @@ class AndroidRfcommChannel {
         'batteryText': batteryText,
         'ambientMode': ambientMode,
         'liveNotification': liveNotification,
+        'batteryLeft': batteryLeft,
+        'batteryRight': batteryRight,
+        'batteryCase': batteryCase,
+        'batterySingle': batterySingle,
+        'eqLabel': eqLabel,
+        'quickPresets': quickPresets,
       });
     } catch (e) {
       AppLogger.warn('rfcomm', 'syncSystemSurfaces failed: $e');

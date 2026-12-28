@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/toggle_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="2dp">
+
+    <ImageView
+        android:id="@+id/toggle_shape"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Ambient Sound Toggle"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_bg_clover_primary" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="8dp">
+
+        <ImageView
+            android:id="@+id/toggle_icon"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:contentDescription="ANC"
+            android:src="@drawable/ic_ambient_anc"
+            android:tint="@color/widget_on_primary" />
+
+        <TextView
+            android:id="@+id/toggle_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="ANC"
+            android:textColor="@color/widget_on_primary"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</FrameLayout>
