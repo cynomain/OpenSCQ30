@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/app_controller.dart';
 import '../state/theme_controller.dart';
+import '../theme/ui_kit.dart';
 import 'devices_screen.dart';
 import 'overview_screen.dart';
 
@@ -29,6 +30,46 @@ class OpenSCQ30App extends StatefulWidget {
 
 class _OpenSCQ30AppState extends State<OpenSCQ30App> {
   final _navigatorKey = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.appController.addListener(_checkPendingTransfer);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkPendingTransfer());
+  }
+
+  @override
+  void didUpdateWidget(covariant OpenSCQ30App oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.appController != widget.appController) {
+      oldWidget.appController.removeListener(_checkPendingTransfer);
+      widget.appController.addListener(_checkPendingTransfer);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.appController.removeListener(_checkPendingTransfer);
+    super.dispose();
+  }
+
+  void _checkPendingTransfer() {
+    final uri = widget.appController.pendingTransferUri;
+    final ctx = _navigatorKey.currentContext;
+    if (uri == null || ctx == null || !mounted) return;
+    final consumed = widget.appController.consumePendingTransferUri();
+    if (consumed == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final navCtx = _navigatorKey.currentContext;
+      if (navCtx == null || !mounted) return;
+      showIncomingTransferSheet(
+        navCtx,
+        rawPayload: consumed,
+        appController: widget.appController,
+        themeController: widget.themeController,
+      );
+    });
+  }
 
   void _handleBackNavigation() {
     _navigatorKey.currentState?.maybePop();
@@ -103,6 +144,22 @@ class _OpenSCQ30AppState extends State<OpenSCQ30App> {
                         LogicalKeyboardKey.arrowLeft,
                         alt: true,
                       ): _handleBackNavigation,
+                      const SingleActivator(LogicalKeyboardKey.digit1): () {
+                        if (!isTextInputFocused()) {
+                          widget.appController.setAmbientModeByKind('anc');
+                        }
+                      },
+                      const SingleActivator(LogicalKeyboardKey.digit2): () {
+                        if (!isTextInputFocused()) {
+                          widget.appController.setAmbientModeByKind('normal');
+                        }
+                      },
+                      const SingleActivator(LogicalKeyboardKey.digit3): () {
+                        if (!isTextInputFocused()) {
+                          widget.appController
+                              .setAmbientModeByKind('transparency');
+                        }
+                      },
                     },
                     child: content,
                   ),
@@ -137,8 +194,11 @@ class _DeviceShell extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final device = appController.activeDevice;
-    final shortDevice =
-        device?.modelName.replaceFirst('Soundcore ', '') ?? 'Devices';
+    final shortDevice = device == null
+        ? 'Devices'
+        : appController
+            .displayNameFor(device.macAddress, device.modelName)
+            .replaceFirst('Soundcore ', '');
     final isConnected = device?.isConnected ?? false;
 
     return Scaffold(

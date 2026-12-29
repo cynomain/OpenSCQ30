@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../models/openscq30_models.dart';
+import 'local_backup.dart';
 
 class ParsedEqProfile {
   const ParsedEqProfile({
@@ -42,9 +43,28 @@ class ParsedEqProfile {
             ],
           },
       ]);
+
+  /// Serializes bands as AutoEQ / Wavelet `GraphicEQ: hz db; ...` format.
+  static String encodeGraphicEq(List<int> bands, EqualizerSpec spec) {
+    final digits = spec.fractionDigits.clamp(0, 2);
+    final pairs = [
+      for (var i = 0; i < bands.length && i < spec.bandHz.length; i++)
+        '${spec.bandHz[i]} ${(bands[i] / spec.scale).toStringAsFixed(digits)}',
+    ];
+    return 'GraphicEQ: ${pairs.join('; ')}';
+  }
+
+  /// Serializes bands as comma-separated dB values.
+  static String encodeCsv(List<int> bands, EqualizerSpec spec) {
+    final digits = spec.fractionDigits.clamp(0, 2);
+    return [
+      for (final b in bands) (b / spec.scale).toStringAsFixed(digits),
+    ].join(', ');
+  }
 }
 
 /// Parses EQ data from common formats and resamples onto [spec.bandHz]:
+/// - OpenSC share URI (`opensc://v1/...`)
 /// - OpenSCQ30 JSON (`[{"name": "...", "volumeAdjustments": [...]}]`)
 /// - Poweramp EQ JSON (`[{"name": "...", "bands": [{"frequency": ..., "gain": ...}]}]`)
 /// - Wavelet / AutoEQ GraphicEQ (`GraphicEQ: 25 -1.2; 40 0.5; ...`)
@@ -57,6 +77,15 @@ List<ParsedEqProfile> parseEqualizerImport(
 }) {
   final text = raw.trim();
   if (text.isEmpty || spec.bandHz.isEmpty) return const [];
+
+  // 0. OpenSC compact share URI (opensc://v1/...)
+  if (text.toLowerCase().startsWith(kOpenScUriPrefix)) {
+    final transfer = decodeOpenScPayload(text);
+    if (transfer is EqTransferPayload) {
+      return [transfer.eq.toParsedProfile(spec)];
+    }
+    return const [];
+  }
 
   // 1. JSON formats (OpenSCQ30 array/object/map or Poweramp EQ JSON)
   if (text.startsWith('[') || text.startsWith('{')) {

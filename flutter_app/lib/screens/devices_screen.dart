@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 
+import '../data/android_rfcomm_channel.dart';
+import '../data/eq_import_parser.dart';
+import '../data/local_backup.dart';
 import '../models/openscq30_models.dart';
 import '../state/app_controller.dart';
 import '../state/theme_controller.dart';
 import '../theme/ui_kit.dart';
+import 'equalizer_screen.dart' show EqCurvePainter;
 
 void showDevicesSheet(BuildContext context, AppController appController) {
   showAppSheet<void>(
@@ -334,6 +340,41 @@ class _AppSettingsPage extends StatelessWidget {
                       ),
                     ],
                   ),
+                  const AppSectionHeader(title: 'BACKUP & SYNC'),
+                  AppGroupedColumn(
+                    children: [
+                      AppRow(
+                        leading: const AppIconBadge(
+                          icon: Icons.backup_rounded,
+                        ),
+                        title: 'Backup & Restore',
+                        subtitle:
+                            'Export or import local theme, notification & EQ preamp settings',
+                        trailing: Icon(Icons.chevron_right_rounded,
+                            color: cs.onSurfaceVariant),
+                        onTap: () => showLocalBackupSheet(
+                          context,
+                          appController: appController,
+                          themeController: themeController,
+                        ),
+                      ),
+                      AppRow(
+                        leading: const AppIconBadge(
+                          icon: Icons.qr_code_2_rounded,
+                        ),
+                        title: 'Sync via QR / Code',
+                        subtitle:
+                            'Transfer local settings & custom EQ to another device',
+                        trailing: Icon(Icons.chevron_right_rounded,
+                            color: cs.onSurfaceVariant),
+                        onTap: () => showQrSyncSheet(
+                          context,
+                          appController: appController,
+                          themeController: themeController,
+                        ),
+                      ),
+                    ],
+                  ),
                   const AppSectionHeader(title: 'DIAGNOSTICS'),
                   AppGroupedColumn(
                     children: [
@@ -356,6 +397,7 @@ class _AppSettingsPage extends StatelessWidget {
                         onTap: () {
                           final text = appController.combinedLogs.join('\n');
                           Clipboard.setData(ClipboardData(text: text));
+                          showAppSnackBar(context, 'Logs copied to clipboard');
                         },
                       ),
                     ],
@@ -496,7 +538,10 @@ class PairedDevicesList extends StatelessWidget {
         for (final d in appController.pairedDevices)
           AppRow(
             leading: DeviceImage(modelCode: d.model, size: 40),
-            title: _modelDisplayName(d.model),
+            title: appController.displayNameFor(
+              d.macAddress,
+              _modelDisplayName(d.model),
+            ),
             subtitle:
                 '${d.macAddress}${d.isDemo ? ' • Demo' : ''}${d.macAddress == activeMac ? ' • Active' : ''}',
             trailing: Row(
@@ -520,6 +565,17 @@ class PairedDevicesList extends StatelessWidget {
                     },
                   ),
                 IconButton(
+                  tooltip: 'Rename device',
+                  icon: Icon(Icons.edit_outlined,
+                      size: 19, color: cs.onSurfaceVariant),
+                  onPressed: () => _showRenameDeviceSheet(
+                    context,
+                    macAddress: d.macAddress,
+                    fallbackName: _modelDisplayName(d.model),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Unpair device',
                   icon: Icon(Icons.delete_outline_rounded,
                       size: 20, color: cs.error),
                   onPressed: () => appController.unpair(d.macAddress),
@@ -529,6 +585,63 @@ class PairedDevicesList extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  void _showRenameDeviceSheet(
+    BuildContext context, {
+    required String macAddress,
+    required String fallbackName,
+  }) {
+    final ctrl = TextEditingController(
+      text: appController.nicknameFor(macAddress) ?? '',
+    );
+    showAppSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final tt = Theme.of(ctx).textTheme;
+        final cs = Theme.of(ctx).colorScheme;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Device Nickname',
+              style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Leave blank to use default "$fallbackName".',
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            AppTextField(
+              controller: ctrl,
+              hintText: fallbackName,
+              autofocus: true,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                AppButton(
+                  label: 'Cancel',
+                  primary: false,
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+                const SizedBox(width: 8),
+                AppButton(
+                  label: 'Save',
+                  onPressed: () {
+                    appController.setDeviceNickname(macAddress, ctrl.text);
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    ).whenComplete(ctrl.dispose);
   }
 }
 
@@ -866,6 +979,849 @@ class _AddDeviceSheetBodyState extends State<_AddDeviceSheetBody> {
           ],
         ),
       ),
+    );
+  }
+}
+
+void showLocalBackupSheet(
+  BuildContext context, {
+  required AppController appController,
+  required ThemeController themeController,
+}) {
+  showAppSheet<void>(
+    context: context,
+    builder: (ctx) => _LocalBackupSheetBody(
+      appController: appController,
+      themeController: themeController,
+    ),
+  );
+}
+
+void showQrSyncSheet(
+  BuildContext context, {
+  required AppController appController,
+  required ThemeController themeController,
+}) {
+  showAppSheet<void>(
+    context: context,
+    builder: (ctx) => _QrSyncSheetBody(
+      appController: appController,
+      themeController: themeController,
+    ),
+  );
+}
+
+void showIncomingTransferSheet(
+  BuildContext context, {
+  required String rawPayload,
+  required AppController appController,
+  required ThemeController themeController,
+}) {
+  final transfer = decodeOpenScPayload(rawPayload);
+  if (transfer == null) return;
+  showAppSheet<void>(
+    context: context,
+    builder: (ctx) => switch (transfer) {
+      SyncTransferPayload(:final backup) => _IncomingSyncSheetBody(
+          backup: backup,
+          appController: appController,
+          themeController: themeController,
+        ),
+      EqTransferPayload(:final eq) => _IncomingEqSheetBody(
+          payload: eq,
+          appController: appController,
+        ),
+    },
+  );
+}
+
+class _LocalBackupSheetBody extends StatefulWidget {
+  const _LocalBackupSheetBody({
+    required this.appController,
+    required this.themeController,
+  });
+
+  final AppController appController;
+  final ThemeController themeController;
+
+  @override
+  State<_LocalBackupSheetBody> createState() => _LocalBackupSheetBodyState();
+}
+
+class _LocalBackupSheetBodyState extends State<_LocalBackupSheetBody> {
+  bool _includeAppearance = true;
+  bool _includeNotifications = true;
+  bool _includeEqPreamps = true;
+  bool _includeNicknames = true;
+  bool _includeCustomEq = false;
+  bool _includeQuickPresets = false;
+  final _importController = TextEditingController();
+  String _status = '';
+
+  @override
+  void dispose() {
+    _importController.dispose();
+    super.dispose();
+  }
+
+  Future<LocalSettingsBackup> _capture() => LocalSettingsBackup.capture(
+        themeController: widget.themeController,
+        appController: widget.appController,
+        includeAppearance: _includeAppearance,
+        includeNotifications: _includeNotifications,
+        includeEqPreamps: _includeEqPreamps,
+        includeNicknames: _includeNicknames,
+        includeCustomEq: _includeCustomEq,
+        includeQuickPresets: _includeQuickPresets,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final activeDevice = widget.appController.activeDevice;
+    final hasConnectedEq = activeDevice?.isConnected == true &&
+        activeDevice?.setting('exportCustomEqualizerProfilesOutput') != null;
+    final hasQuickPresets = activeDevice?.isConnected == true &&
+        (activeDevice?.quickPresets.isNotEmpty ?? false);
+
+    final decoded = decodeOpenScPayload(_importController.text);
+    final pendingBackup = decoded is SyncTransferPayload ? decoded.backup : null;
+
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Backup & Restore',
+            style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Choose which local-only settings to export or restore.',
+            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              FilterChip(
+                label: const Text('Appearance'),
+                selected: _includeAppearance,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => setState(() => _includeAppearance = v),
+              ),
+              FilterChip(
+                label: const Text('Notifications'),
+                selected: _includeNotifications,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => setState(() => _includeNotifications = v),
+              ),
+              FilterChip(
+                label: const Text('EQ Preamps'),
+                selected: _includeEqPreamps,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => setState(() => _includeEqPreamps = v),
+              ),
+              FilterChip(
+                label: const Text('Nicknames'),
+                selected: _includeNicknames,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => setState(() => _includeNicknames = v),
+              ),
+              if (hasConnectedEq)
+                FilterChip(
+                  label: const Text('Custom EQ'),
+                  selected: _includeCustomEq,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) => setState(() => _includeCustomEq = v),
+                ),
+              if (hasQuickPresets)
+                FilterChip(
+                  label: const Text('Quick Presets'),
+                  selected: _includeQuickPresets,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) => setState(() => _includeQuickPresets = v),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              AppButton(
+                label: 'Export File',
+                icon: Icons.save_alt_rounded,
+                onPressed: () async {
+                  final backup = await _capture();
+                  if (backup.isEmpty) {
+                    setState(() => _status = 'Select at least one setting');
+                    return;
+                  }
+                  final saved = await saveTextFile(
+                    fileName: 'opensc-backup.json',
+                    content: backup.toPrettyJson(),
+                    dialogTitle: 'Export OpenSC Backup',
+                  );
+                  if (saved && mounted) {
+                    setState(() => _status = 'Backup saved to file');
+                  }
+                },
+              ),
+              AppButton(
+                label: 'Copy JSON',
+                icon: Icons.copy_rounded,
+                primary: false,
+                onPressed: () async {
+                  final backup = await _capture();
+                  if (backup.isEmpty) {
+                    setState(() => _status = 'Select at least one setting');
+                    return;
+                  }
+                  await Clipboard.setData(
+                    ClipboardData(text: backup.toPrettyJson()),
+                  );
+                  if (mounted) setState(() => _status = 'Backup JSON copied');
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Restore from File or Paste',
+                  style: tt.labelLarge?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ),
+              AppButton(
+                label: 'From File',
+                icon: Icons.folder_open_rounded,
+                primary: false,
+                onPressed: () async {
+                  final picked = await pickTextFile(
+                    dialogTitle: 'Import OpenSC Backup',
+                    allowedExtensions: const ['json', 'txt'],
+                  );
+                  if (picked == null || !mounted) return;
+                  setState(() {
+                    _importController.text = picked.content;
+                    _status = 'Loaded ${picked.name}';
+                  });
+                },
+              ),
+              const SizedBox(width: 6),
+              AppButton(
+                label: 'Paste',
+                icon: Icons.content_paste_rounded,
+                primary: false,
+                onPressed: () async {
+                  final clip = await Clipboard.getData(Clipboard.kTextPlain);
+                  final text = clip?.text;
+                  if (text != null && text.trim().isNotEmpty && mounted) {
+                    setState(() {
+                      _importController.text = text;
+                      _status = 'Pasted from clipboard';
+                    });
+                  }
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          AppTextField(
+            controller: _importController,
+            maxLines: 3,
+            monospace: true,
+            hintText: 'Paste backup JSON or opensc://v1/... sync code',
+            onChanged: (_) => setState(() {}),
+          ),
+          if (pendingBackup != null) ...[
+            const SizedBox(height: 10),
+            AppCard(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'Detected: ${[
+                  if (pendingBackup.hasAppearance) 'Appearance',
+                  if (pendingBackup.hasNotifications) 'Notifications',
+                  if (pendingBackup.hasEqPreamps)
+                    'EQ Preamps (${pendingBackup.eqPreamps!.length})',
+                  if (pendingBackup.hasDeviceNicknames)
+                    'Nicknames (${pendingBackup.deviceNicknames!.length})',
+                  if (pendingBackup.hasCustomEqProfiles)
+                    'Custom EQ (${pendingBackup.customEqProfiles!.length})',
+                  if (pendingBackup.hasQuickPresets)
+                    'Quick Presets (${pendingBackup.quickPresets!.length})',
+                ].join(' • ')}',
+                style: tt.labelMedium?.copyWith(
+                  color: cs.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          if (_status.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              _status,
+              style: tt.labelSmall?.copyWith(
+                color: cs.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              AppButton(
+                label: 'Close',
+                primary: false,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              if (pendingBackup != null) ...[
+                const SizedBox(width: 8),
+                AppButton(
+                  label: 'Restore Selected',
+                  icon: Icons.restore_rounded,
+                  onPressed: () async {
+                    final applied = await pendingBackup.apply(
+                      themeController: widget.themeController,
+                      appController: widget.appController,
+                      applyAppearance: _includeAppearance,
+                      applyNotifications: _includeNotifications,
+                      applyEqPreamps: _includeEqPreamps,
+                      applyNicknames: _includeNicknames,
+                      applyCustomEq: _includeCustomEq,
+                      applyQuickPresets: _includeQuickPresets,
+                    );
+                    if (!mounted) return;
+                    setState(() {
+                      _status = applied.isEmpty
+                          ? 'Nothing selected to restore'
+                          : 'Restored: ${applied.join(', ')}';
+                    });
+                  },
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QrSyncSheetBody extends StatefulWidget {
+  const _QrSyncSheetBody({
+    required this.appController,
+    required this.themeController,
+  });
+
+  final AppController appController;
+  final ThemeController themeController;
+
+  @override
+  State<_QrSyncSheetBody> createState() => _QrSyncSheetBodyState();
+}
+
+class _QrSyncSheetBodyState extends State<_QrSyncSheetBody> {
+  bool _receiveMode = false;
+  bool _includeAppearance = true;
+  bool _includeNotifications = true;
+  bool _includeEqPreamps = true;
+  bool _includeNicknames = true;
+  bool _includeCustomEq = false;
+  bool _includeQuickPresets = false;
+  String? _syncUri;
+  String _status = '';
+  final _receiveController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_rebuildUri());
+  }
+
+  @override
+  void dispose() {
+    _receiveController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _rebuildUri() async {
+    final backup = await LocalSettingsBackup.capture(
+      themeController: widget.themeController,
+      appController: widget.appController,
+      includeAppearance: _includeAppearance,
+      includeNotifications: _includeNotifications,
+      includeEqPreamps: _includeEqPreamps,
+      includeNicknames: _includeNicknames,
+      includeCustomEq: _includeCustomEq,
+      includeQuickPresets: _includeQuickPresets,
+    );
+    if (!mounted) return;
+    setState(() {
+      _syncUri = backup.isEmpty ? null : backup.encodeSyncUri();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final activeDevice = widget.appController.activeDevice;
+    final hasConnectedEq = activeDevice?.isConnected == true &&
+        activeDevice?.setting('exportCustomEqualizerProfilesOutput') != null;
+    final hasQuickPresets = activeDevice?.isConnected == true &&
+        (activeDevice?.quickPresets.isNotEmpty ?? false);
+
+    final decoded = decodeOpenScPayload(_receiveController.text);
+    final incomingBackup =
+        decoded is SyncTransferPayload ? decoded.backup : null;
+
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Sync via QR / Code',
+            style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          AppSegmentedSwitch<bool>(
+            value: _receiveMode,
+            segments: const [
+              (value: false, label: 'Send', icon: Icons.qr_code_2_rounded),
+              (value: true, label: 'Receive', icon: Icons.download_rounded),
+            ],
+            onChanged: (v) => setState(() {
+              _receiveMode = v;
+              _status = '';
+            }),
+          ),
+          const SizedBox(height: 12),
+          if (!_receiveMode) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                FilterChip(
+                  label: const Text('Appearance'),
+                  selected: _includeAppearance,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) {
+                    setState(() => _includeAppearance = v);
+                    unawaited(_rebuildUri());
+                  },
+                ),
+                FilterChip(
+                  label: const Text('Notifications'),
+                  selected: _includeNotifications,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) {
+                    setState(() => _includeNotifications = v);
+                    unawaited(_rebuildUri());
+                  },
+                ),
+                FilterChip(
+                  label: const Text('EQ Preamps'),
+                  selected: _includeEqPreamps,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) {
+                    setState(() => _includeEqPreamps = v);
+                    unawaited(_rebuildUri());
+                  },
+                ),
+                FilterChip(
+                  label: const Text('Nicknames'),
+                  selected: _includeNicknames,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) {
+                    setState(() => _includeNicknames = v);
+                    unawaited(_rebuildUri());
+                  },
+                ),
+                if (hasConnectedEq)
+                  FilterChip(
+                    label: const Text('Custom EQ'),
+                    selected: _includeCustomEq,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (v) {
+                      setState(() => _includeCustomEq = v);
+                      unawaited(_rebuildUri());
+                    },
+                  ),
+                if (hasQuickPresets)
+                  FilterChip(
+                    label: const Text('Quick Presets'),
+                    selected: _includeQuickPresets,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (v) {
+                      setState(() => _includeQuickPresets = v);
+                      unawaited(_rebuildUri());
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_syncUri != null) ...[
+              QrCodeCard(data: _syncUri!, size: 204),
+              const SizedBox(height: 10),
+              Text(
+                'Scan with your other device\'s camera to open in OpenSC, or copy/share the sync code.',
+                textAlign: TextAlign.center,
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  if (AndroidRfcommChannel.isSupported)
+                    AppButton(
+                      label: 'Share',
+                      icon: Icons.share_rounded,
+                      onPressed: () => AndroidRfcommChannel.shareText(
+                        _syncUri!,
+                        subject: 'OpenSC Settings Sync',
+                      ),
+                    ),
+                  AppButton(
+                    label: 'Copy Code',
+                    icon: Icons.copy_rounded,
+                    primary: !AndroidRfcommChannel.isSupported,
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: _syncUri!));
+                      setState(() => _status = 'Sync code copied');
+                    },
+                  ),
+                ],
+              ),
+            ] else
+              Text(
+                'Select at least one setting to generate a QR code.',
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+          ] else ...[
+            Text(
+              'Scan a sync QR code with your phone camera (opens OpenSC directly) or paste a sync code below.',
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 10),
+            AppTextField(
+              controller: _receiveController,
+              maxLines: 3,
+              monospace: true,
+              hintText: 'opensc://v1/...',
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                AppButton(
+                  label: 'Paste Code',
+                  icon: Icons.content_paste_rounded,
+                  primary: false,
+                  onPressed: () async {
+                    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+                    final text = clip?.text;
+                    if (text != null && text.trim().isNotEmpty && mounted) {
+                      setState(() {
+                        _receiveController.text = text;
+                        _status = 'Pasted sync code';
+                      });
+                    }
+                  },
+                ),
+                const Spacer(),
+                if (incomingBackup != null)
+                  AppButton(
+                    label: 'Apply Sync',
+                    icon: Icons.sync_rounded,
+                    onPressed: () async {
+                      final applied = await incomingBackup.apply(
+                        themeController: widget.themeController,
+                        appController: widget.appController,
+                      );
+                      if (!mounted) return;
+                      setState(() {
+                        _status = applied.isEmpty
+                            ? 'No applicable settings found'
+                            : 'Synced: ${applied.join(', ')}';
+                      });
+                    },
+                  ),
+              ],
+            ),
+            if (incomingBackup != null) ...[
+              const SizedBox(height: 10),
+              AppCard(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  'Ready to sync: ${[
+                    if (incomingBackup.hasAppearance) 'Appearance',
+                    if (incomingBackup.hasNotifications) 'Notifications',
+                    if (incomingBackup.hasEqPreamps)
+                      'EQ Preamps (${incomingBackup.eqPreamps!.length})',
+                    if (incomingBackup.hasDeviceNicknames)
+                      'Nicknames (${incomingBackup.deviceNicknames!.length})',
+                    if (incomingBackup.hasCustomEqProfiles)
+                      'Custom EQ (${incomingBackup.customEqProfiles!.length})',
+                    if (incomingBackup.hasQuickPresets)
+                      'Quick Presets (${incomingBackup.quickPresets!.length})',
+                  ].join(' • ')}',
+                  style: tt.labelMedium?.copyWith(
+                    color: cs.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ],
+          if (_status.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              _status,
+              textAlign: TextAlign.center,
+              style: tt.labelSmall?.copyWith(
+                color: cs.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _IncomingSyncSheetBody extends StatefulWidget {
+  const _IncomingSyncSheetBody({
+    required this.backup,
+    required this.appController,
+    required this.themeController,
+  });
+
+  final LocalSettingsBackup backup;
+  final AppController appController;
+  final ThemeController themeController;
+
+  @override
+  State<_IncomingSyncSheetBody> createState() => _IncomingSyncSheetBodyState();
+}
+
+class _IncomingSyncSheetBodyState extends State<_IncomingSyncSheetBody> {
+  late bool _appearance = widget.backup.hasAppearance;
+  late bool _notifications = widget.backup.hasNotifications;
+  late bool _preamps = widget.backup.hasEqPreamps;
+  late bool _nicknames = widget.backup.hasDeviceNicknames;
+  late bool _customEq = widget.backup.hasCustomEqProfiles;
+  late bool _quickPresets = widget.backup.hasQuickPresets;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Import Synced Settings',
+          style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Choose which settings from this QR/link to apply:',
+          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            if (widget.backup.hasAppearance)
+              FilterChip(
+                label: const Text('Appearance'),
+                selected: _appearance,
+                onSelected: (v) => setState(() => _appearance = v),
+              ),
+            if (widget.backup.hasNotifications)
+              FilterChip(
+                label: const Text('Notifications'),
+                selected: _notifications,
+                onSelected: (v) => setState(() => _notifications = v),
+              ),
+            if (widget.backup.hasEqPreamps)
+              FilterChip(
+                label: Text('EQ Preamps (${widget.backup.eqPreamps!.length})'),
+                selected: _preamps,
+                onSelected: (v) => setState(() => _preamps = v),
+              ),
+            if (widget.backup.hasDeviceNicknames)
+              FilterChip(
+                label: Text(
+                  'Nicknames (${widget.backup.deviceNicknames!.length})',
+                ),
+                selected: _nicknames,
+                onSelected: (v) => setState(() => _nicknames = v),
+              ),
+            if (widget.backup.hasCustomEqProfiles)
+              FilterChip(
+                label: Text(
+                  'Custom EQ (${widget.backup.customEqProfiles!.length})',
+                ),
+                selected: _customEq,
+                onSelected: (v) => setState(() => _customEq = v),
+              ),
+            if (widget.backup.hasQuickPresets)
+              FilterChip(
+                label: Text(
+                  'Quick Presets (${widget.backup.quickPresets!.length})',
+                ),
+                selected: _quickPresets,
+                onSelected: (v) => setState(() => _quickPresets = v),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            AppButton(
+              label: 'Cancel',
+              primary: false,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(width: 8),
+            AppButton(
+              label: 'Apply',
+              onPressed: () async {
+                await widget.backup.apply(
+                  themeController: widget.themeController,
+                  appController: widget.appController,
+                  applyAppearance: _appearance,
+                  applyNotifications: _notifications,
+                  applyEqPreamps: _preamps,
+                  applyNicknames: _nicknames,
+                  applyCustomEq: _customEq,
+                  applyQuickPresets: _quickPresets,
+                );
+                if (context.mounted) Navigator.of(context).pop();
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _IncomingEqSheetBody extends StatelessWidget {
+  const _IncomingEqSheetBody({
+    required this.payload,
+    required this.appController,
+  });
+
+  final SharedEqPayload payload;
+  final AppController appController;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final device = appController.activeDevice;
+    final eq = device?.setting('volumeAdjustments');
+    final canApply = device != null && device.isConnected && eq is EqualizerSetting;
+    final parsed = eq is EqualizerSetting ? payload.toParsedProfile(eq.spec) : null;
+    final previewBands =
+        eq is EqualizerSetting && parsed != null ? parsed.toScaledInts(eq.spec) : null;
+    final hasNativeImport =
+        device?.setting('importCustomEqualizerProfiles') != null;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Shared EQ • ${payload.name}',
+          style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          canApply
+              ? 'Resampled for ${device.modelName} (${eq.spec.bandHz.length} bands).'
+              : 'Connect a Soundcore device to apply or save this EQ profile.',
+          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        if (previewBands != null && eq is EqualizerSetting) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 76,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: EqCurvePainter(
+                values: previewBands,
+                min: eq.spec.min,
+                max: eq.spec.max,
+                lineColor: cs.primary,
+                fillColor: cs.primary.withValues(alpha: 0.16),
+                gridColor: cs.outlineVariant.withValues(alpha: 0.25),
+                nodeFill: cs.surface,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            AppButton(
+              label: 'Close',
+              primary: false,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            if (canApply && previewBands != null) ...[
+              const SizedBox(width: 8),
+              AppButton(
+                label: 'Apply',
+                primary: !hasNativeImport,
+                onPressed: () {
+                  appController.updateSetting(
+                    'volumeAdjustments',
+                    encodeSettingValue('i16Vec', previewBands),
+                  );
+                  Navigator.of(context).pop();
+                },
+              ),
+              if (hasNativeImport && parsed != null) ...[
+                const SizedBox(width: 8),
+                AppButton(
+                  label: 'Save Profile',
+                  onPressed: () {
+                    final encoded = ParsedEqProfile.encodeOpenScq30Json(
+                      [parsed],
+                      eq.spec,
+                    );
+                    appController.updateSetting(
+                      'importCustomEqualizerProfiles',
+                      encodeSettingValue('string', encoded),
+                    );
+                    Navigator.of(context).pop();
+                  },
+                ),
+              ],
+            ],
+          ],
+        ),
+      ],
     );
   }
 }

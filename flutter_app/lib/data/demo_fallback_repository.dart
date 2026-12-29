@@ -34,6 +34,7 @@ class DemoFallbackRepository implements OpenSCQ30Repository {
   final Map<String, List<int>> _customEqProfiles = {
     'Warm Vocal': [10, 15, 25, 30, 20, 10, 0, -5],
   };
+  final Set<String> _exportSelectedProfiles = {'Warm Vocal'};
   List<int> _eqBands = [0, 0, 0, 0, 0, 0, 0, 0];
   final List<QuickPresetModel> _quickPresets = [
     QuickPresetModel(
@@ -224,6 +225,12 @@ class DemoFallbackRepository implements OpenSCQ30Repository {
                 }
               }
             } catch (_) {}
+          }
+        case 'exportCustomEqualizerProfiles':
+          if (v is List) {
+            _exportSelectedProfiles
+              ..clear()
+              ..addAll(v.whereType<String>());
           }
         case 'volumeAdjustments':
           _eqBands =
@@ -436,10 +443,31 @@ class DemoFallbackRepository implements OpenSCQ30Repository {
           ),
         },
         'equalizerImportExport': {
-          'exportCustomEqualizerProfilesOutput': InformationSetting(
-            value: jsonEncode(_customEqProfiles),
-            translatedValue: jsonEncode(_customEqProfiles),
+          'exportCustomEqualizerProfiles': MultiSelectSetting(
+            select: SelectOptions(
+              options: _customEqProfiles.keys.toList(),
+              localizedOptions: _customEqProfiles.keys.toList(),
+            ),
+            values: _customEqProfiles.keys
+                .where(_exportSelectedProfiles.contains)
+                .toList(),
+            allowRemove: false,
           ),
+          'exportCustomEqualizerProfilesOutput': () {
+            final exported = [
+              for (final e in _customEqProfiles.entries)
+                if (_exportSelectedProfiles.contains(e.key))
+                  {
+                    'name': e.key,
+                    'volumeAdjustments': [for (final v in e.value) v / 10.0],
+                  },
+            ];
+            final encoded = jsonEncode(exported);
+            return InformationSetting(
+              value: encoded,
+              translatedValue: encoded,
+            );
+          }(),
           'importCustomEqualizerProfiles': const ImportStringSetting(
             confirmationMessage:
                 'Import custom equalizer profiles? Existing names will be updated.',

@@ -781,3 +781,26 @@ class AppDisabledOverlay extends StatelessWidget {
     );
   }
 }
+
+/// Shows a compact floating Material 3 snackbar when a ScaffoldMessenger exists.
+void showAppSnackBar(BuildContext context, String message) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+}
+
+/// Returns true when the currently focused widget is an editable text field.
+bool isTextInputFocused() {
+  final ctx = FocusManager.instance.primaryFocus?.context;
+  if (ctx == null) return false;
+  if (ctx.widget is EditableText) return true;
+  return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+}

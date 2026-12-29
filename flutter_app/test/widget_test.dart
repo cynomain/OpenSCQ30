@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openscq30_flutter/data/eq_import_parser.dart';
+import 'package:openscq30_flutter/data/local_backup.dart';
 import 'package:openscq30_flutter/data/openscq30_repository.dart';
 import 'package:openscq30_flutter/models/openscq30_models.dart';
 import 'package:openscq30_flutter/screens/app_shell.dart';
@@ -92,7 +93,7 @@ void main() {
     await tester.ensureVisible(find.text('Quick Presets'));
     await tester.tap(find.text('Quick Presets'));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Commute Max ANC'), findsOneWidget);
+    expect(find.text('Commute Max ANC'), findsWidgets);
 
     // Open Settings sheet from top bar
     await tester.tap(find.byIcon(Icons.settings_rounded));
@@ -143,10 +144,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.text('Ambient Sound'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Sound Effects'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Sound Effects'), findsOneWidget);
 
     // Push Sound Effects sub-page
-    await tester.ensureVisible(find.text('Sound Effects'));
     await tester.tap(find.text('Sound Effects'));
     await tester.pumpAndSettle();
     expect(find.text('Frequency Response'), findsOneWidget);
@@ -803,7 +808,7 @@ void main() {
     await tester.drag(find.byType(ListView).first, const Offset(0, -500));
     await tester.pumpAndSettle();
 
-    expect(find.text('Old Name'), findsOneWidget);
+    expect(find.text('Old Name'), findsWidgets);
     await tester.tap(find.byTooltip('Edit profile').last);
     await tester.pumpAndSettle();
 
@@ -812,10 +817,339 @@ void main() {
     await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Renamed EQ'), findsOneWidget);
+    expect(find.text('Renamed EQ'), findsWidgets);
     expect(find.text('Old Name'), findsNothing);
 
     controller.dispose();
+  });
+
+  test('normalizeEqBands shifts positive peak to 0 and leaves flat/cut curves intact', () {
+    expect(
+      normalizeEqBands([30, 10, -20, 0], min: -60, max: 60),
+      [0, -20, -50, -30],
+    );
+    expect(
+      normalizeEqBands([-10, -20, 0, -5], min: -60, max: 60),
+      [-10, -20, 0, -5],
+    );
+  });
+
+  test('SharedEqPayload and LocalSettingsBackup round-trip via opensc://v1/ URI and JSON', () async {
+    SharedPreferences.setMockInitialValues({
+      'eq_preamp_offset_AA:BB': -15,
+      'eq_preamp_base_AA:BB': ['10', '20', '30', '20', '10', '0', '-5', '0'],
+    });
+    const spec8 = EqualizerSpec(
+      bandHz: [100, 200, 400, 800, 1600, 3200, 6400, 12800],
+      fractionDigits: 1,
+      min: -60,
+      max: 60,
+    );
+    const eqShare = SharedEqPayload(
+      name: 'Warm Bass',
+      bandHz: [100, 200, 400, 800, 1600, 3200, 6400, 12800],
+      dbValues: [3.0, 2.0, 0.5, 0.0, -0.5, 1.0, 1.5, 0.5],
+    );
+    final eqUri = eqShare.encodeUri();
+    expect(eqUri.startsWith(kOpenScUriPrefix), isTrue);
+
+    final decodedEq = decodeOpenScPayload(eqUri);
+    expect(decodedEq, isA<EqTransferPayload>());
+    expect((decodedEq as EqTransferPayload).eq.name, 'Warm Bass');
+
+    // parseEqualizerImport also accepts opensc://v1/ share links directly
+    final parsed = parseEqualizerImport(eqUri, spec8);
+    expect(parsed, hasLength(1));
+    expect(parsed.first.name, 'Warm Bass');
+    expect(parsed.first.toScaledInts(spec8).first, 30);
+
+    // Corrupt URI is safely rejected
+    expect(decodeOpenScPayload('opensc://v1/not-valid-base64!!!'), isNull);
+    expect(parseEqualizerImport('opensc://v1/not-valid', spec8), isEmpty);
+
+    // Selective LocalSettingsBackup capture + apply round-trip
+    final srcTheme = ThemeController()
+      ..setThemeMode(AppThemeMode.dark)
+      ..setSchemeVariant(DynamicSchemeVariant.vibrant);
+    final srcApp = AppController(repository: DemoFallbackRepository());
+    await srcApp.initialize(enablePolling: false);
+    srcApp.setLiveNotificationEnabled(true);
+
+    final backup = await LocalSettingsBackup.capture(
+      themeController: srcTheme,
+      appController: srcApp,
+      includeAppearance: true,
+      includeNotifications: true,
+      includeEqPreamps: true,
+    );
+    final syncUri = backup.encodeSyncUri();
+    final decodedSync = decodeOpenScPayload(syncUri);
+    expect(decodedSync, isA<SyncTransferPayload>());
+
+    // Simulate a fresh target device with empty SharedPreferences
+    SharedPreferences.setMockInitialValues({});
+    final dstTheme = ThemeController();
+    final dstApp = AppController(repository: DemoFallbackRepository());
+    await dstApp.initialize(enablePolling: false);
+
+    // Selective restore: apply appearance only, skip notifications
+    final applied = await (decodedSync as SyncTransferPayload).backup.apply(
+          themeController: dstTheme,
+          appController: dstApp,
+          applyAppearance: true,
+          applyNotifications: false,
+          applyEqPreamps: false,
+        );
+    expect(applied, ['Appearance']);
+    expect(dstTheme.themeMode, AppThemeMode.dark);
+    expect(dstTheme.schemeVariant, DynamicSchemeVariant.vibrant);
+    expect(dstApp.liveNotificationEnabled, isFalse);
+
+    srcApp.dispose();
+    dstApp.dispose();
+  });
+
+  testWidgets('EqualizerScreen supports Normalize, A/B Flat bypass, Undo, Share QR, and File Import UI',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = DemoFallbackRepository();
+    final controller = AppController(repository: repo);
+    await controller.initialize(enablePolling: false);
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+    await controller.updateSetting(
+      'volumeAdjustments',
+      encodeSettingValue('i16Vec', [30, 10, 0, -10, 0, 10, 20, 0]),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: EqualizerScreen(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+
+    // Normalize shifts +3.0 dB peak down to 0.0 dB
+    expect(find.text('Normalize'), findsOneWidget);
+    await tester.tap(find.text('Normalize'));
+    await tester.pumpAndSettle();
+    var eq = controller.activeDevice!.setting('volumeAdjustments')
+        as EqualizerSetting;
+    expect(eq.values.first, 0);
+    expect(eq.values[3], -40);
+
+    // Undo restores previous curve
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    eq = controller.activeDevice!.setting('volumeAdjustments')
+        as EqualizerSetting;
+    expect(eq.values.first, 30);
+
+    // A/B Flat bypasses to flat, then restores curve
+    await tester.tap(find.text('A/B Flat'));
+    await tester.pumpAndSettle();
+    eq = controller.activeDevice!.setting('volumeAdjustments')
+        as EqualizerSetting;
+    expect(eq.values.every((v) => v == 0), isTrue);
+
+    await tester.tap(find.text('Bypassed'));
+    await tester.pumpAndSettle();
+    eq = controller.activeDevice!.setting('volumeAdjustments')
+        as EqualizerSetting;
+    expect(eq.values.first, 30);
+
+    // Open Share EQ sheet -> shows QR code and Copy Code
+    await tester.tap(find.byTooltip('Share EQ'));
+    await tester.pumpAndSettle();
+    expect(find.byType(QrCodeCard), findsOneWidget);
+    expect(find.text('Copy Code'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Copy Code'))).pop();
+    await tester.pumpAndSettle();
+
+    // Open Import/Export sheet -> shows From File button and export profile chip
+    await tester.drag(find.byType(ListView).first, const Offset(0, -450));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Import/Export'));
+    await tester.pumpAndSettle();
+    expect(find.text('From File'), findsOneWidget);
+    expect(find.text('Warm Vocal'), findsWidgets);
+
+    controller.dispose();
+  });
+
+  testWidgets('Settings page opens Backup & Restore and QR Sync sheets',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final themeController = ThemeController();
+    final appController = AppController(repository: DemoFallbackRepository());
+    await appController.initialize(enablePolling: false);
+
+    await tester.pumpWidget(
+      OpenSCQ30App(
+        appController: appController,
+        themeController: themeController,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('BACKUP & SYNC'), 200);
+    expect(find.text('Backup & Restore'), findsOneWidget);
+    expect(find.text('Sync via QR / Code'), findsOneWidget);
+
+    await tester.tap(find.text('Sync via QR / Code'));
+    await tester.pumpAndSettle();
+    expect(find.byType(QrCodeCard), findsOneWidget);
+    expect(find.text('Receive'), findsOneWidget);
+
+    appController.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  test('GraphicEQ and CSV encoders round-trip through parseEqualizerImport', () {
+    const spec = EqualizerSpec(
+      bandHz: [100, 200, 400, 800, 1600, 3200, 6400, 12800],
+      fractionDigits: 1,
+      min: -60,
+      max: 60,
+    );
+    const bands = [25, 10, 0, -15, 5, 10, 20, -5];
+
+    final graphic = ParsedEqProfile.encodeGraphicEq(bands, spec);
+    expect(graphic, startsWith('GraphicEQ: 100 2.5;'));
+    final parsedGraphic = parseEqualizerImport(graphic, spec);
+    expect(parsedGraphic, hasLength(1));
+    expect(parsedGraphic.first.toScaledInts(spec), bands);
+
+    final csv = ParsedEqProfile.encodeCsv(bands, spec);
+    expect(csv, '2.5, 1.0, 0.0, -1.5, 0.5, 1.0, 2.0, -0.5');
+    final parsedCsv = parseEqualizerImport(csv, spec);
+    expect(parsedCsv, hasLength(1));
+    expect(parsedCsv.first.toScaledInts(spec), bands);
+  });
+
+  test('AppController remembers last connected device and syncs nicknames + Quick Presets', () async {
+    SharedPreferences.setMockInitialValues({
+      'last_connected_mac': '22:22:22:22:22:22',
+    });
+    final repo = DemoFallbackRepository();
+    await repo.pair(const PairedDevice(
+      macAddress: '11:11:11:11:11:11',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    ));
+    await repo.pair(const PairedDevice(
+      macAddress: '22:22:22:22:22:22',
+      model: 'SoundcoreA3040',
+      isDemo: true,
+    ));
+
+    final controller = AppController(repository: repo);
+    await controller.initialize(enablePolling: false);
+    expect(controller.activeDevice?.macAddress, '22:22:22:22:22:22');
+
+    controller.setDeviceNickname('22:22:22:22:22:22', 'Work Buds');
+    expect(
+      controller.displayNameFor('22:22:22:22:22:22', 'Soundcore Space Q45'),
+      'Work Buds',
+    );
+
+    final theme = ThemeController();
+    final backup = await LocalSettingsBackup.capture(
+      themeController: theme,
+      appController: controller,
+      includeNicknames: true,
+      includeQuickPresets: true,
+    );
+    expect(backup.hasDeviceNicknames, isTrue);
+    expect(backup.hasQuickPresets, isTrue);
+
+    final uri = backup.encodeSyncUri();
+    final decoded = decodeOpenScPayload(uri) as SyncTransferPayload;
+
+    SharedPreferences.setMockInitialValues({});
+    final targetRepo = DemoFallbackRepository();
+    final targetApp = AppController(repository: targetRepo);
+    await targetApp.initialize(enablePolling: false);
+    await targetApp.pairAndConnect(
+      macAddress: '22:22:22:22:22:22',
+      model: 'SoundcoreA3040',
+      isDemo: true,
+    );
+    final applied = await decoded.backup.apply(
+      themeController: ThemeController(),
+      appController: targetApp,
+      applyAppearance: false,
+      applyNotifications: false,
+      applyEqPreamps: false,
+      applyNicknames: true,
+      applyCustomEq: false,
+      applyQuickPresets: true,
+    );
+    expect(applied, contains('Nicknames (1)'));
+    expect(targetApp.nicknameFor('22:22:22:22:22:22'), 'Work Buds');
+
+    controller.dispose();
+    targetApp.dispose();
+  });
+
+  testWidgets('EQ band long-press sets exact dB and Overview shows one-tap Quick Preset chips',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(400, 860);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController(repository: DemoFallbackRepository());
+    await controller.initialize(enablePolling: false);
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+    controller.setDeviceNickname('00:11:22:33:44:55', 'Daily Buds');
+
+    await tester.pumpWidget(
+      OpenSCQ30App(
+        appController: controller,
+        themeController: ThemeController(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Custom nickname and one-tap Quick Preset chips appear on Overview
+    expect(find.text('Daily Buds'), findsWidgets);
+    expect(find.text('Commute Max ANC'), findsOneWidget);
+
+    // Open Sound Effects and long-press first band dB pill to type exact value
+    await tester.scrollUntilVisible(
+      find.text('Sound Effects'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Sound Effects'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sound Effects'));
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('0.0').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Set 100 Hz Gain'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '2.4');
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    final eq = controller.activeDevice!.setting('volumeAdjustments')
+        as EqualizerSetting;
+    expect(eq.values.first, 24);
+
+    controller.dispose();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 200));
   });
 }
 

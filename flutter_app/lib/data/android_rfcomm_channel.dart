@@ -129,4 +129,18 @@ class AndroidRfcommChannel {
       AppLogger.warn('rfcomm', 'ensureLiveNotificationReady failed: $e');
     }
   }
+
+  static Future<bool> shareText(String text, {String? subject}) async {
+    if (!isSupported) return false;
+    try {
+      return await _method.invokeMethod<bool>('shareText', {
+            'text': text,
+            'subject': ?subject,
+          }) ??
+          false;
+    } catch (e) {
+      AppLogger.warn('rfcomm', 'shareText failed: $e');
+      return false;
+    }
+  }
 }

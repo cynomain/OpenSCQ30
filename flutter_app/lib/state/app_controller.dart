@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,8 @@ class AppController extends ChangeNotifier {
   final OpenSCQ30Repository _repo;
 
   static const _kLiveNotification = 'live_notification_enabled';
+  static const _kLastConnectedMac = 'last_connected_mac';
+  static const _kDeviceNicknames = 'device_nicknames';
 
   bool _isLoading = true;
   bool _isBusy = false;
@@ -26,9 +29,12 @@ class AppController extends ChangeNotifier {
   bool _pollInFlight = false;
   bool _liveNotificationEnabled = false;
   bool _liveNotificationModified = false;
+  String? _lastConnectedMac;
+  final Map<String, String> _deviceNicknames = {};
   int _connGen = 0;
   int _reconnectGen = 0;
   String? _pendingAmbientMode;
+  String? _pendingTransferUri;
   String? _errorMessage;
   List<DeviceModelInfo> _models = const [];
   List<PairedDevice> _pairedDevices = const [];
@@ -47,12 +53,22 @@ class AppController extends ChangeNotifier {
   bool get isBusy => _isBusy;
   bool get isReconnecting => _isReconnecting;
   bool get liveNotificationEnabled => _liveNotificationEnabled;
+  String? get lastConnectedMac => _lastConnectedMac;
+  Map<String, String> get deviceNicknames => Map.unmodifiable(_deviceNicknames);
+  String? get pendingTransferUri => _pendingTransferUri;
   String? get errorMessage => _errorMessage;
   bool get isNativeBackend => _repo.isNativeBackend;
   String? get backendStatusMessage => _repo.backendStatusMessage;
   List<DeviceModelInfo> get models => _models;
   List<PairedDevice> get pairedDevices => _pairedDevices;
   DeviceStateSnapshot? get activeDevice => _activeDevice;
+
+  String? nicknameFor(String macAddress) => _deviceNicknames[macAddress];
+
+  String displayNameFor(String macAddress, String fallback) {
+    final nick = _deviceNicknames[macAddress]?.trim();
+    return (nick != null && nick.isNotEmpty) ? nick : fallback;
+  }
 
   List<String> get combinedLogs => [
         ...AppLogger.dartLines,
@@ -68,7 +84,7 @@ class AppController extends ChangeNotifier {
     _errorMessage = null;
     _safeNotify();
     try {
-      unawaited(_loadPreferences());
+      final prefsFuture = _loadPreferences();
       _listenAndroidSystemActions();
       final dbPath = _repo.isNativeBackend ? await _resolveDbPath() : ':memory:';
       AppLogger.info('app', 'Initializing repository (native=${_repo.isNativeBackend}, db=$dbPath)');
@@ -80,7 +96,22 @@ class AppController extends ChangeNotifier {
       AppLogger.info('app', 'Loaded ${_models.length} models, ${_pairedDevices.length} paired devices');
 
       if (_pairedDevices.isNotEmpty && autoConnect) {
-        await connect(_pairedDevices.first.macAddress, silent: true);
+        if (_pairedDevices.length > 1) {
+          await prefsFuture.timeout(
+            const Duration(milliseconds: 200),
+            onTimeout: () {},
+          );
+          if (_disposed) return;
+        } else {
+          unawaited(prefsFuture);
+        }
+        final preferred = _pairedDevices
+                .where((d) => d.macAddress == _lastConnectedMac)
+                .firstOrNull ??
+            _pairedDevices.first;
+        await connect(preferred.macAddress, silent: true);
+      } else {
+        unawaited(prefsFuture);
       }
 
       if (enablePolling && !_disposed) {
@@ -236,6 +267,7 @@ class AppController extends ChangeNotifier {
       if (_disposed || gen != _connGen) return;
       _activeDevice = snapshot;
       _lastRevision = snapshot.revision;
+      _rememberLastConnectedMac(macAddress);
       AppLogger.info('app', 'Connected to ${snapshot.modelName} ($macAddress)');
       _syncAndroidNotification();
       _flushPendingAmbientMode();
@@ -316,6 +348,7 @@ class AppController extends ChangeNotifier {
       if (_disposed || gen != _connGen) return false;
       _activeDevice = snapshot;
       _lastRevision = snapshot.revision;
+      _rememberLastConnectedMac(macAddress);
       _syncAndroidNotification();
       _flushPendingAmbientMode();
       return true;
@@ -468,11 +501,75 @@ class AppController extends ChangeNotifier {
           saved != _liveNotificationEnabled &&
           !_disposed) {
         _liveNotificationEnabled = saved;
+      }
+      _lastConnectedMac = prefs.getString(_kLastConnectedMac);
+      final rawNicknames = prefs.getString(_kDeviceNicknames);
+      if (rawNicknames != null && rawNicknames.isNotEmpty) {
+        final decoded = jsonDecode(rawNicknames);
+        if (decoded is Map) {
+          _deviceNicknames.clear();
+          for (final e in decoded.entries) {
+            if (e.key is String && e.value is String) {
+              final v = (e.value as String).trim();
+              if (v.isNotEmpty) _deviceNicknames[e.key as String] = v;
+            }
+          }
+        }
+      }
+      if (!_disposed) {
         _safeNotify();
         _syncAndroidNotification();
       }
     } catch (e) {
       AppLogger.warn('app', 'Failed to load preferences: $e');
+    }
+  }
+
+  void _rememberLastConnectedMac(String macAddress) {
+    if (_lastConnectedMac == macAddress) return;
+    _lastConnectedMac = macAddress;
+    unawaited(_savePref((p) => p.setString(_kLastConnectedMac, macAddress)));
+  }
+
+  void setDeviceNickname(String macAddress, String? nickname) {
+    final trimmed = nickname?.trim() ?? '';
+    final changed = trimmed.isEmpty
+        ? _deviceNicknames.remove(macAddress) != null
+        : _deviceNicknames[macAddress] != trimmed;
+    if (!changed) return;
+    if (trimmed.isNotEmpty) _deviceNicknames[macAddress] = trimmed;
+    _safeNotify();
+    _syncAndroidNotification();
+    unawaited(_savePref(
+      (p) => p.setString(_kDeviceNicknames, jsonEncode(_deviceNicknames)),
+    ));
+  }
+
+  void importDeviceNicknames(Map<String, String> incoming) {
+    var changed = false;
+    for (final e in incoming.entries) {
+      final v = e.value.trim();
+      if (v.isNotEmpty && _deviceNicknames[e.key] != v) {
+        _deviceNicknames[e.key] = v;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _safeNotify();
+    _syncAndroidNotification();
+    unawaited(_savePref(
+      (p) => p.setString(_kDeviceNicknames, jsonEncode(_deviceNicknames)),
+    ));
+  }
+
+  Future<void> _savePref(
+    Future<void> Function(SharedPreferences prefs) fn,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await fn(prefs);
+    } catch (e) {
+      AppLogger.warn('app', 'Failed to save preference: $e');
     }
   }
 
@@ -504,8 +601,17 @@ class AppController extends ChangeNotifier {
         setAmbientModeByKind(event['mode'] as String);
       } else if (event['type'] == 'activatePreset' && event['name'] is String) {
         _activatePresetFromSystem(event['name'] as String);
+      } else if (event['type'] == 'deepLink' && event['uri'] is String) {
+        _pendingTransferUri = event['uri'] as String;
+        _safeNotify();
       }
     });
+  }
+
+  String? consumePendingTransferUri() {
+    final uri = _pendingTransferUri;
+    _pendingTransferUri = null;
+    return uri;
   }
 
   String? _pendingPresetName;
@@ -624,7 +730,7 @@ class AppController extends ChangeNotifier {
     final presets = d.quickPresets.take(3).map((p) => p.name).toList();
     AndroidRfcommChannel.syncSystemSurfaces(
       connected: true,
-      deviceName: d.modelName,
+      deviceName: displayNameFor(d.macAddress, d.modelName),
       batteryText: batteryParts.join(' • '),
       ambientMode: ambientKind,
       liveNotification: _liveNotificationEnabled,

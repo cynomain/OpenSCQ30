@@ -111,4 +111,53 @@ class ThemeController extends ChangeNotifier {
     notifyListeners();
     _save((p) => p.setString(_kSchemeVariant, value.name));
   }
+
+  Map<String, dynamic> exportSettings() => {
+        'themeMode': _themeMode.name,
+        'useDynamicColor': _useDynamicColor,
+        'seedColor': _seedColor.toARGB32(),
+        'schemeVariant': _schemeVariant.name,
+      };
+
+  void importSettings(Map<String, dynamic> map) {
+    var changed = false;
+    final tm = map['themeMode'];
+    if (tm is String) {
+      final parsed = AppThemeMode.values.where((e) => e.name == tm).firstOrNull;
+      if (parsed != null && parsed != _themeMode) {
+        _themeMode = parsed;
+        changed = true;
+      }
+    }
+    final dyn = map['useDynamicColor'];
+    if (dyn is bool && dyn != _useDynamicColor) {
+      _useDynamicColor = dyn;
+      changed = true;
+    }
+    final seed = map['seedColor'];
+    if (seed is num) {
+      final color = Color(seed.toInt());
+      if (color != _seedColor) {
+        _seedColor = color;
+        changed = true;
+      }
+    }
+    final sv = map['schemeVariant'];
+    if (sv is String) {
+      final parsed =
+          DynamicSchemeVariant.values.where((e) => e.name == sv).firstOrNull;
+      if (parsed != null && parsed != _schemeVariant) {
+        _schemeVariant = parsed;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    notifyListeners();
+    _save((p) async {
+      await p.setString(_kThemeMode, _themeMode.name);
+      await p.setBool(_kDynamicColor, _useDynamicColor);
+      await p.setInt(_kSeedColor, _seedColor.toARGB32());
+      await p.setString(_kSchemeVariant, _schemeVariant.name);
+    });
+  }
 }

@@ -175,6 +175,8 @@ class _OverviewScreenState extends State<OverviewScreen> {
         final mainHubItems = <Widget>[
           _DeviceHeroHeader(
             device: device,
+            displayName: widget.controller
+                .displayNameFor(device.macAddress, device.modelName),
             isReconnecting: widget.controller.isReconnecting,
             onReconnect: () => widget.controller.connect(device.macAddress),
             onDisconnect: widget.controller.disconnect,
@@ -184,6 +186,37 @@ class _OverviewScreenState extends State<OverviewScreen> {
             device: device,
             controller: widget.controller,
           ),
+          if (device.quickPresets.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            AppDisabledOverlay(
+              enabled: device.isConnected,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final preset in device.quickPresets.take(3)) ...[
+                      ActionChip(
+                        avatar: Icon(
+                          Icons.bolt_rounded,
+                          size: 16,
+                          color: cs.primary,
+                        ),
+                        label: Text(preset.name),
+                        onPressed: () {
+                          widget.controller.activateQuickPreset(preset.name);
+                          showAppSnackBar(
+                            context,
+                            'Activated "${preset.name}"',
+                          );
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           AppGroupedColumn(children: navRows),
         ];
@@ -432,12 +465,14 @@ class _EmptyDeviceState extends StatelessWidget {
 class _DeviceHeroHeader extends StatefulWidget {
   const _DeviceHeroHeader({
     required this.device,
+    required this.displayName,
     required this.isReconnecting,
     required this.onReconnect,
     required this.onDisconnect,
   });
 
   final DeviceStateSnapshot device;
+  final String displayName;
   final bool isReconnecting;
   final VoidCallback onReconnect;
   final VoidCallback onDisconnect;
@@ -604,7 +639,7 @@ class _DeviceHeroHeaderState extends State<_DeviceHeroHeader>
           children: [
             Flexible(
               child: Text(
-                device.modelName,
+                widget.displayName,
                 textAlign: TextAlign.center,
                 style: tt.headlineSmall?.copyWith(
                   color: cs.onSurface,
@@ -681,6 +716,34 @@ class _DeviceHeroHeaderState extends State<_DeviceHeroHeader>
               for (final b in batteries) _BatteryBarItem(item: b),
             ],
           ),
+          if (batteries.any((b) => !b.charging && b.percent <= 0.20)) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: cs.errorContainer,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.battery_alert_rounded,
+                    size: 14,
+                    color: cs.onErrorContainer,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    'Low battery',
+                    style: tt.labelSmall?.copyWith(
+                      color: cs.onErrorContainer,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ],
     );

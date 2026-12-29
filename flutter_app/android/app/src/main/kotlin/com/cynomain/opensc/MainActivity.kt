@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
 
     private val pendingPermissionResults = mutableListOf<MethodChannel.Result>()
     private var eventSink: EventChannel.EventSink? = null
+    private var pendingDeepLinkUri: String? = null
     @Volatile private var activeSocket: BluetoothSocket? = null
     private val ambientActionCallback: (String) -> Unit = { mode ->
         mainHandler.post {
@@ -56,8 +57,28 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun captureDeepLink(intent: android.content.Intent?) {
+        val uri = intent?.dataString ?: return
+        if (!uri.startsWith("opensc://", ignoreCase = true)) return
+        val sink = eventSink
+        if (sink != null) {
+            mainHandler.post {
+                sink.success(mapOf("type" to "deepLink", "uri" to uri))
+            }
+        } else {
+            pendingDeepLinkUri = uri
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureDeepLink(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        captureDeepLink(intent)
         OpenScSystemBridge.createNotificationChannel(this)
         OpenScSystemBridge.onAmbientAction = ambientActionCallback
         OpenScSystemBridge.onPresetAction = presetActionCallback
@@ -78,6 +99,13 @@ class MainActivity : FlutterActivity() {
                         OpenScSystemBridge.pendingPresetAction = null
                         mainHandler.post {
                             events?.success(mapOf("type" to "activatePreset", "name" to pendingPreset))
+                        }
+                    }
+                    val pendingUri = pendingDeepLinkUri
+                    if (pendingUri != null) {
+                        pendingDeepLinkUri = null
+                        mainHandler.post {
+                            events?.success(mapOf("type" to "deepLink", "uri" to pendingUri))
                         }
                     }
                 }
@@ -131,6 +159,23 @@ class MainActivity : FlutterActivity() {
                     "ensureLiveNotificationReady" -> {
                         handleEnsureLiveNotificationReady()
                         result.success(true)
+                    }
+                    "shareText" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        val subject = call.argument<String>("subject")
+                        if (text.isEmpty()) {
+                            result.success(false)
+                        } else {
+                            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_TEXT, text)
+                                if (!subject.isNullOrBlank()) {
+                                    putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+                                }
+                            }
+                            startActivity(android.content.Intent.createChooser(sendIntent, subject ?: "Share"))
+                            result.success(true)
+                        }
                     }
                     else -> result.notImplemented()
                 }

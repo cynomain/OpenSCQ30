@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/android_rfcomm_channel.dart';
 import '../data/eq_import_parser.dart';
+import '../data/local_backup.dart';
 import '../models/openscq30_models.dart';
 import '../state/app_controller.dart';
 import '../theme/ui_kit.dart';
@@ -19,6 +21,21 @@ List<int> applyArtificialPreamp(
   required int max,
 }) =>
     [for (final v in baseBands) (v + offset).clamp(min, max)];
+
+/// Shifts bands down so the highest band sits at 0 dB (prevents clipping).
+List<int> normalizeEqBands(
+  List<int> bands, {
+  required int min,
+  required int max,
+}) {
+  if (bands.isEmpty) return bands;
+  var peak = bands.first;
+  for (final v in bands) {
+    if (v > peak) peak = v;
+  }
+  if (peak <= 0) return List<int>.of(bands);
+  return applyArtificialPreamp(bands, -peak, min: min, max: max);
+}
 
 class EqualizerScreen extends StatefulWidget {
   const EqualizerScreen({
@@ -40,9 +57,31 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
   List<int>? _preampBaseBands;
   int _preampOffset = 0;
   String? _loadedPreampMac;
+  final List<List<int>> _undoStack = [];
+  List<int>? _bypassSavedBands;
+  List<int>? _bypassSavedPreampBase;
+  int _bypassSavedPreampOffset = 0;
+  List<int>? _dragStartBands;
 
   static String _preampOffsetKey(String mac) => 'eq_preamp_offset_$mac';
   static String _preampBaseKey(String mac) => 'eq_preamp_base_$mac';
+
+  bool get _isBypassed => _bypassSavedBands != null;
+
+  void _pushUndo(List<int> snapshot) {
+    if (snapshot.isEmpty) return;
+    if (_undoStack.isNotEmpty && listEquals(_undoStack.last, snapshot)) return;
+    _undoStack.add(List<int>.of(snapshot));
+    if (_undoStack.length > 20) {
+      _undoStack.removeAt(0);
+    }
+  }
+
+  void _clearBypass() {
+    _bypassSavedBands = null;
+    _bypassSavedPreampBase = null;
+    _bypassSavedPreampOffset = 0;
+  }
 
   void _resetPreamp({String? mac}) {
     _preampBaseBands = null;
@@ -151,18 +190,25 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
         _draftBands = null;
         _preampBaseBands = null;
         _preampOffset = 0;
+        _undoStack.clear();
+        _clearBypass();
         unawaited(_loadPreampFor(device.macAddress, eq));
       } else if (!listEquals(_lastBackendBands, eq.values)) {
         final echoedDraft = listEquals(_draftBands, eq.values);
         _lastBackendBands = List<int>.of(eq.values);
         _draftBands = null;
-        if (!echoedDraft) _resetPreamp(mac: device.macAddress);
+        if (!echoedDraft) {
+          _clearBypass();
+          _resetPreamp(mac: device.macAddress);
+        }
       }
     } else {
       _lastBackendBands = null;
       _draftBands = null;
       _preampBaseBands = null;
       _preampOffset = 0;
+      _undoStack.clear();
+      _clearBypass();
     }
 
     final bands = eq is EqualizerSetting
@@ -170,6 +216,54 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
             ? _draftBands!
             : eq.values)
         : const <int>[];
+
+    final activeProfileName = presetSetting is PresetEqSelectSetting &&
+            presetSetting.value != null
+        ? presetSetting.select.labelFor(presetSetting.value!)
+        : customSetting is ModifiableSelectSetting &&
+                customSetting.value != null
+            ? customSetting.select.labelFor(customSetting.value!)
+            : 'Custom Curve';
+
+    void commitBands(List<int> nextBands, {bool recordUndo = true}) {
+      if (recordUndo) _pushUndo(bands);
+      setState(() {
+        _clearBypass();
+        _draftBands = nextBands;
+        _resetPreamp(mac: device.macAddress);
+      });
+      widget.controller.updateSetting(
+        'volumeAdjustments',
+        encodeSettingValue('i16Vec', nextBands),
+      );
+    }
+
+    void updateBandFromCurve(Offset localPos, Size size, EqualizerSetting eqs) {
+      if (bands.isEmpty || size.width <= 0 || size.height <= 0) return;
+      const padX = 10.0;
+      const padY = 12.0;
+      final usableW = (size.width - padX * 2).clamp(1.0, double.infinity);
+      final usableH = (size.height - padY * 2).clamp(1.0, double.infinity);
+      final normX = ((localPos.dx - padX) / usableW).clamp(0.0, 1.0);
+      final idx = bands.length == 1
+          ? 0
+          : (normX * (bands.length - 1)).round().clamp(0, bands.length - 1);
+      final normY = 1.0 - ((localPos.dy - padY) / usableH).clamp(0.0, 1.0);
+      final val = (eqs.spec.min + normY * (eqs.spec.max - eqs.spec.min))
+          .round()
+          .clamp(eqs.spec.min, eqs.spec.max);
+      if (bands[idx] == val) return;
+      final updated = List<int>.of(bands);
+      updated[idx] = val;
+      setState(() {
+        _clearBypass();
+        _draftBands = updated;
+        _resetPreamp(mac: device.macAddress);
+      });
+    }
+
+    final hasPositiveBand = bands.any((v) => v > 0);
+    final isFlat = bands.every((v) => v == 0);
 
     final sections = <Widget>[
       if (hasSpatial) ...[
@@ -207,50 +301,177 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                           ),
                         ),
                         Text(
-                          presetSetting is PresetEqSelectSetting &&
-                                  presetSetting.value != null
-                              ? presetSetting.select
-                                  .labelFor(presetSetting.value!)
-                              : 'Custom Curve',
-                          style: tt.bodySmall
-                              ?.copyWith(color: cs.onSurfaceVariant),
+                          _isBypassed
+                              ? '$activeProfileName • Bypassed (Flat)'
+                              : activeProfileName,
+                          style: tt.bodySmall?.copyWith(
+                            color: _isBypassed
+                                ? cs.primary
+                                : cs.onSurfaceVariant,
+                            fontWeight: _isBypassed ? FontWeight.w600 : null,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  if (!eq.readOnly)
-                    AppButton(
-                      label: 'Flatten',
-                      icon: Icons.horizontal_rule_rounded,
-                      primary: false,
-                      onPressed: () {
-                        final flat = List<int>.filled(bands.length, 0);
-                        setState(() {
-                          _draftBands = flat;
-                          _resetPreamp();
-                        });
-                        widget.controller.updateSetting(
-                          'volumeAdjustments',
-                          encodeSettingValue('i16Vec', flat),
-                        );
-                      },
+                  IconButton.filledTonal(
+                    tooltip: 'Share EQ',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.share_rounded, size: 18),
+                    onPressed: () => _showShareEqSheet(
+                      context,
+                      eq: eq,
+                      bands: _bypassSavedBands ?? bands,
+                      name: activeProfileName,
+                      preampDb: (_isBypassed
+                              ? _bypassSavedPreampOffset
+                              : _preampOffset) /
+                          eq.spec.scale,
                     ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 16),
+              if (!eq.readOnly) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.undo_rounded, size: 16),
+                      label: const Text('Undo'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _undoStack.isEmpty
+                          ? null
+                          : () {
+                              final prev = _undoStack.removeLast();
+                              commitBands(prev, recordUndo: false);
+                            },
+                    ),
+                    FilterChip(
+                      avatar: Icon(
+                        _isBypassed
+                            ? Icons.hearing_disabled_rounded
+                            : Icons.compare_arrows_rounded,
+                        size: 16,
+                      ),
+                      label: Text(_isBypassed ? 'Bypassed' : 'A/B Flat'),
+                      selected: _isBypassed,
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (bypass) {
+                        if (bypass) {
+                          if (isFlat) return;
+                          final flat = List<int>.filled(bands.length, 0);
+                          setState(() {
+                            _bypassSavedBands = List<int>.of(bands);
+                            _bypassSavedPreampBase = _preampBaseBands != null
+                                ? List<int>.of(_preampBaseBands!)
+                                : null;
+                            _bypassSavedPreampOffset = _preampOffset;
+                            _draftBands = flat;
+                          });
+                          widget.controller.updateSetting(
+                            'volumeAdjustments',
+                            encodeSettingValue('i16Vec', flat),
+                          );
+                        } else {
+                          final saved = _bypassSavedBands;
+                          if (saved == null) return;
+                          final savedBase = _bypassSavedPreampBase;
+                          final savedOffset = _bypassSavedPreampOffset;
+                          setState(() {
+                            _clearBypass();
+                            _draftBands = saved;
+                            _preampBaseBands = savedBase;
+                            _preampOffset = savedOffset;
+                          });
+                          widget.controller.updateSetting(
+                            'volumeAdjustments',
+                            encodeSettingValue('i16Vec', saved),
+                          );
+                        }
+                      },
+                    ),
+                    if (hasPositiveBand)
+                      ActionChip(
+                        avatar: const Icon(
+                          Icons.vertical_align_top_rounded,
+                          size: 16,
+                        ),
+                        label: const Text('Normalize'),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          final norm = normalizeEqBands(
+                            bands,
+                            min: eq.spec.min,
+                            max: eq.spec.max,
+                          );
+                          commitBands(norm);
+                        },
+                      ),
+                    ActionChip(
+                      avatar: const Icon(
+                        Icons.horizontal_rule_rounded,
+                        size: 16,
+                      ),
+                      label: const Text('Flatten'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: isFlat
+                          ? null
+                          : () => commitBands(
+                                List<int>.filled(bands.length, 0),
+                              ),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
               SizedBox(
                 height: 140,
                 width: double.infinity,
-                child: CustomPaint(
-                  painter: EqCurvePainter(
-                    values: bands,
-                    min: eq.spec.min,
-                    max: eq.spec.max,
-                    lineColor: cs.primary,
-                    fillColor: cs.primary.withValues(alpha: 0.16),
-                    gridColor: cs.outlineVariant.withValues(alpha: 0.35),
-                    nodeFill: cs.surface,
-                  ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final size = constraints.biggest;
+                    final curve = CustomPaint(
+                      painter: EqCurvePainter(
+                        values: bands,
+                        min: eq.spec.min,
+                        max: eq.spec.max,
+                        lineColor: _isBypassed
+                            ? cs.onSurfaceVariant.withValues(alpha: 0.5)
+                            : cs.primary,
+                        fillColor: (_isBypassed
+                                ? cs.onSurfaceVariant
+                                : cs.primary)
+                            .withValues(alpha: 0.16),
+                        gridColor: cs.outlineVariant.withValues(alpha: 0.35),
+                        nodeFill: cs.surface,
+                      ),
+                    );
+                    if (eq.readOnly) return curve;
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanDown: (d) {
+                        _dragStartBands = List<int>.of(bands);
+                        updateBandFromCurve(d.localPosition, size, eq);
+                      },
+                      onPanUpdate: (d) =>
+                          updateBandFromCurve(d.localPosition, size, eq),
+                      onPanEnd: (_) {
+                        final start = _dragStartBands;
+                        _dragStartBands = null;
+                        if (start != null && !listEquals(start, bands)) {
+                          _pushUndo(start);
+                        }
+                        widget.controller.updateSetting(
+                          'volumeAdjustments',
+                          encodeSettingValue('i16Vec', bands),
+                        );
+                      },
+                      child: curve,
+                    );
+                  },
                 ),
               ),
               const SizedBox(height: 14),
@@ -270,18 +491,51 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                           max: eq.spec.max,
                           scale: eq.spec.scale,
                           readOnly: eq.readOnly,
+                          onReset: eq.readOnly || bands[i] == 0
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  final updated = List<int>.from(bands);
+                                  updated[i] = 0;
+                                  commitBands(updated);
+                                },
+                          onExactEdit: eq.readOnly
+                              ? null
+                              : () => _showExactDbSheet(
+                                    context,
+                                    freqHz: i < eq.spec.bandHz.length
+                                        ? eq.spec.bandHz[i]
+                                        : (i + 1) * 100,
+                                    currentValue: bands[i],
+                                    spec: eq.spec,
+                                    onApply: (nextVal) {
+                                      final updated = List<int>.from(bands);
+                                      updated[i] = nextVal;
+                                      commitBands(updated);
+                                    },
+                                  ),
                           onChanged: (nextVal) {
+                            _dragStartBands ??= List<int>.of(bands);
+                            final prevVal = bands[i];
+                            if (_crossedZero(prevVal, nextVal)) {
+                              HapticFeedback.selectionClick();
+                            }
                             final updated = List<int>.from(bands);
                             updated[i] = nextVal;
                             setState(() {
+                              _clearBypass();
                               _draftBands = updated;
                               _resetPreamp();
                             });
                           },
                           onChangeEnd: (nextVal) {
+                            final start = _dragStartBands;
+                            _dragStartBands = null;
+                            if (start != null) _pushUndo(start);
                             final updated = List<int>.from(bands);
                             updated[i] = nextVal;
                             setState(() {
+                              _clearBypass();
                               _draftBands = updated;
                               _resetPreamp();
                             });
@@ -315,6 +569,9 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                         max: eq.spec.max.toDouble(),
                         onChanged: (v) {
                           final offset = v.round();
+                          if (_crossedZero(_preampOffset, offset)) {
+                            HapticFeedback.selectionClick();
+                          }
                           final base = _preampBaseBands ?? List<int>.of(bands);
                           final shifted = applyArtificialPreamp(
                             base,
@@ -568,18 +825,57 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                                 encodeSettingValue('string', optionId),
                               );
                             },
-                            trailing: IconButton(
-                              tooltip: 'Edit profile',
-                              icon: Icon(
-                                Icons.edit_outlined,
-                                size: 20,
-                                color: cs.onSurfaceVariant,
-                              ),
-                              onPressed: () => _showEditCustomProfileSheet(
-                                context,
-                                currentName: optionId,
-                                isActive: isSelected,
-                              ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (eq is EqualizerSetting)
+                                  IconButton(
+                                    tooltip: 'Share profile',
+                                    icon: Icon(
+                                      Icons.share_rounded,
+                                      size: 19,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                    onPressed: () async {
+                                      if (!isSelected) {
+                                        setState(() {
+                                          _draftBands = null;
+                                          _resetPreamp(mac: device.macAddress);
+                                        });
+                                        await widget.controller.updateSetting(
+                                          'customEqualizerProfile',
+                                          encodeSettingValue(
+                                              'string', optionId),
+                                        );
+                                      }
+                                      if (!context.mounted) return;
+                                      final latestEq = widget
+                                          .controller.activeDevice
+                                          ?.setting('volumeAdjustments');
+                                      if (latestEq is EqualizerSetting) {
+                                        _showShareEqSheet(
+                                          context,
+                                          eq: latestEq,
+                                          bands: latestEq.values,
+                                          name: label,
+                                        );
+                                      }
+                                    },
+                                  ),
+                                IconButton(
+                                  tooltip: 'Edit profile',
+                                  icon: Icon(
+                                    Icons.edit_outlined,
+                                    size: 20,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                  onPressed: () => _showEditCustomProfileSheet(
+                                    context,
+                                    currentName: optionId,
+                                    isActive: isSelected,
+                                  ),
+                                ),
+                              ],
                             ),
                           );
                         },
@@ -590,18 +886,96 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
       ],
     ];
 
-    if (widget.embedded) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: sections,
-      );
+    void toggleBypassShortcut() {
+      if (eq is! EqualizerSetting || eq.readOnly || isTextInputFocused()) return;
+      if (_isBypassed) {
+        final saved = _bypassSavedBands;
+        if (saved == null) return;
+        final savedBase = _bypassSavedPreampBase;
+        final savedOffset = _bypassSavedPreampOffset;
+        setState(() {
+          _clearBypass();
+          _draftBands = saved;
+          _preampBaseBands = savedBase;
+          _preampOffset = savedOffset;
+        });
+        widget.controller.updateSetting(
+          'volumeAdjustments',
+          encodeSettingValue('i16Vec', saved),
+        );
+      } else if (!isFlat) {
+        final flat = List<int>.filled(bands.length, 0);
+        setState(() {
+          _bypassSavedBands = List<int>.of(bands);
+          _bypassSavedPreampBase = _preampBaseBands != null
+              ? List<int>.of(_preampBaseBands!)
+              : null;
+          _bypassSavedPreampOffset = _preampOffset;
+          _draftBands = flat;
+        });
+        widget.controller.updateSetting(
+          'volumeAdjustments',
+          encodeSettingValue('i16Vec', flat),
+        );
+      }
     }
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Sound Effects')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: sections,
+    void undoShortcut() {
+      if (eq is! EqualizerSetting ||
+          eq.readOnly ||
+          _undoStack.isEmpty ||
+          isTextInputFocused()) {
+        return;
+      }
+      final prev = _undoStack.removeLast();
+      commitBands(prev, recordUndo: false);
+    }
+
+    final body = widget.embedded
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: sections,
+          )
+        : Scaffold(
+            appBar: AppBar(title: const Text('Sound Effects')),
+            body: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+              children: sections,
+            ),
+          );
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+            undoShortcut,
+        const SingleActivator(LogicalKeyboardKey.keyZ, meta: true):
+            undoShortcut,
+        const SingleActivator(LogicalKeyboardKey.space): toggleBypassShortcut,
+      },
+      child: body,
+    );
+  }
+
+  static bool _crossedZero(int prev, int next) =>
+      prev != next &&
+      ((prev < 0 && next >= 0) ||
+          (prev > 0 && next <= 0) ||
+          (prev != 0 && next == 0));
+
+  void _showExactDbSheet(
+    BuildContext context, {
+    required int freqHz,
+    required int currentValue,
+    required EqualizerSpec spec,
+    required ValueChanged<int> onApply,
+  }) {
+    showAppSheet<void>(
+      context: context,
+      builder: (ctx) => _ExactDbSheetBody(
+        freqHz: freqHz,
+        currentValue: currentValue,
+        spec: spec,
+        onApply: onApply,
       ),
     );
   }
@@ -648,6 +1022,7 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                           'name': name,
                         }),
                       );
+                      showAppSnackBar(context, 'Saved profile "$name"');
                     }
                     Navigator.of(ctx).pop();
                   },
@@ -713,213 +1088,543 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
     );
   }
 
-  void _showImportExportSheet(
-      BuildContext context, DeviceStateSnapshot device) {
-    final eq = device.setting('volumeAdjustments');
-    if (eq is! EqualizerSetting) return;
-    final exportSetting = device.setting('exportCustomEqualizerProfilesOutput');
-    final exportText =
-        exportSetting is InformationSetting ? exportSetting.value : '';
-    final hasNativeImport =
-        device.setting('importCustomEqualizerProfiles') != null;
-    final importController = TextEditingController();
-    final nameController = TextEditingController(text: 'Imported EQ');
+  void _showShareEqSheet(
+    BuildContext context, {
+    required EqualizerSetting eq,
+    required List<int> bands,
+    required String name,
+    double preampDb = 0.0,
+  }) {
+    final payload = SharedEqPayload(
+      name: name,
+      bandHz: eq.spec.bandHz,
+      dbValues: [for (final v in bands) v / eq.spec.scale],
+      preampDb: preampDb,
+    );
+    final shareUri = payload.encodeUri();
+    final jsonExport = ParsedEqProfile.encodeOpenScq30Json(
+      [
+        ParsedEqProfile(
+          name: name,
+          dbValues: payload.dbValues,
+          formatLabel: 'OpenSCQ30 JSON',
+        ),
+      ],
+      eq.spec,
+    );
+    final graphicEqExport = ParsedEqProfile.encodeGraphicEq(bands, eq.spec);
+    final csvExport = ParsedEqProfile.encodeCsv(bands, eq.spec);
 
     showAppSheet<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          final cs = Theme.of(context).colorScheme;
-          final tt = Theme.of(context).textTheme;
-          final parsed = parseEqualizerImport(
-            importController.text,
-            eq.spec,
-            defaultName: nameController.text.trim().isEmpty
-                ? 'Imported EQ'
-                : nameController.text.trim(),
-          );
-          final preview = parsed.isNotEmpty ? parsed.first : null;
-          final previewBands = preview?.toScaledInts(eq.spec);
-
-          return SingleChildScrollView(
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        final tt = Theme.of(ctx).textTheme;
+        var status = '';
+        return StatefulBuilder(
+          builder: (context, setModalState) => SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Import / Export EQ',
+                  'Share EQ • $name',
                   style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                 ),
-                if (exportText.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Exported Profiles',
-                          style: tt.labelLarge
-                              ?.copyWith(color: cs.onSurfaceVariant),
-                        ),
-                      ),
-                      AppButton(
-                        label: 'Copy',
-                        icon: Icons.copy_rounded,
-                        primary: false,
-                        onPressed: () =>
-                            Clipboard.setData(ClipboardData(text: exportText)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Text(
-                      exportText,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontFamily: 'monospace',
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 14),
+                const SizedBox(height: 4),
                 Text(
-                  'Paste AutoEQ / Wavelet GraphicEQ, EqualizerAPO Parametric, Poweramp JSON, OpenSCQ30 JSON, or CSV',
+                  'Scan with another device camera to open in OpenSC, or copy/share in your preferred format.',
                   style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
-                const SizedBox(height: 8),
-                AppTextField(
-                  controller: importController,
-                  maxLines: 4,
-                  monospace: true,
-                  hintText:
-                      'GraphicEQ: 25 -1.2; 100 2.0; ...  or  Filter 1: ON PK Fc 100 Hz Gain 2.5 dB Q 1.4',
-                  onChanged: (_) => setModalState(() {}),
-                ),
-                if (preview != null && previewBands != null) ...[
-                  const SizedBox(height: 12),
-                  AppCard(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                parsed.length > 1
-                                    ? '${parsed.length} profiles • ${preview.formatLabel}'
-                                    : preview.formatLabel,
-                                style: tt.labelMedium?.copyWith(
-                                  color: cs.primary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '${eq.spec.bandHz.length} bands',
-                              style: tt.labelSmall
-                                  ?.copyWith(color: cs.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          height: 64,
-                          width: double.infinity,
-                          child: CustomPaint(
-                            painter: EqCurvePainter(
-                              values: previewBands,
-                              min: eq.spec.min,
-                              max: eq.spec.max,
-                              lineColor: cs.primary,
-                              fillColor: cs.primary.withValues(alpha: 0.16),
-                              gridColor:
-                                  cs.outlineVariant.withValues(alpha: 0.25),
-                              nodeFill: cs.surface,
-                            ),
-                          ),
-                        ),
-                      ],
+                const SizedBox(height: 14),
+                QrCodeCard(data: shareUri, size: 204),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    shareUri,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      color: cs.onSurfaceVariant,
                     ),
                   ),
-                  if (parsed.length == 1) ...[
-                    const SizedBox(height: 10),
-                    AppTextField(
-                      controller: nameController,
-                      hintText: 'Profile name',
+                ),
+                if (status.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    status,
+                    textAlign: TextAlign.center,
+                    style: tt.labelMedium?.copyWith(
+                      color: cs.primary,
+                      fontWeight: FontWeight.w600,
                     ),
-                  ],
+                  ),
                 ],
                 const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.end,
                   children: [
+                    if (AndroidRfcommChannel.isSupported)
+                      AppButton(
+                        label: 'Share',
+                        icon: Icons.share_rounded,
+                        onPressed: () async {
+                          await AndroidRfcommChannel.shareText(
+                            shareUri,
+                            subject: 'OpenSC EQ: $name',
+                          );
+                        },
+                      ),
                     AppButton(
-                      label: 'Close',
-                      primary: false,
-                      onPressed: () => Navigator.of(ctx).pop(),
+                      label: 'Copy Code',
+                      icon: Icons.copy_rounded,
+                      primary: !AndroidRfcommChannel.isSupported,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: shareUri));
+                        setModalState(() => status = 'Share code copied');
+                      },
                     ),
-                    if (previewBands != null) ...[
-                      const SizedBox(width: 8),
-                      AppButton(
-                        label: 'Apply',
-                        primary: !hasNativeImport,
-                        onPressed: () {
-                          setState(() {
-                            _draftBands = previewBands;
-                            _resetPreamp();
-                          });
-                          widget.controller.updateSetting(
-                            'volumeAdjustments',
-                            encodeSettingValue('i16Vec', previewBands),
-                          );
-                          Navigator.of(ctx).pop();
-                        },
-                      ),
-                    ],
-                    if (hasNativeImport && parsed.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      AppButton(
-                        label: parsed.length > 1
-                            ? 'Import (${parsed.length})'
-                            : 'Save Profile',
-                        icon: Icons.download_rounded,
-                        onPressed: () {
-                          final profiles = parsed.length == 1
-                              ? [
-                                  ParsedEqProfile(
-                                    name: nameController.text.trim().isEmpty
-                                        ? parsed.first.name
-                                        : nameController.text.trim(),
-                                    dbValues: parsed.first.dbValues,
-                                    formatLabel: parsed.first.formatLabel,
-                                  ),
-                                ]
-                              : parsed;
-                          final encoded = ParsedEqProfile.encodeOpenScq30Json(
-                            profiles,
-                            eq.spec,
-                          );
-                          widget.controller.updateSetting(
-                            'importCustomEqualizerProfiles',
-                            encodeSettingValue('string', encoded),
-                          );
-                          Navigator.of(ctx).pop();
-                        },
-                      ),
-                    ],
+                    AppButton(
+                      label: 'GraphicEQ',
+                      icon: Icons.graphic_eq_rounded,
+                      primary: false,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: graphicEqExport));
+                        setModalState(
+                          () => status = 'Wavelet / AutoEQ GraphicEQ copied',
+                        );
+                      },
+                    ),
+                    AppButton(
+                      label: 'CSV',
+                      icon: Icons.table_rows_rounded,
+                      primary: false,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: csvExport));
+                        setModalState(() => status = 'CSV dB values copied');
+                      },
+                    ),
+                    AppButton(
+                      label: 'Copy JSON',
+                      icon: Icons.data_object_rounded,
+                      primary: false,
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: jsonExport));
+                        setModalState(() => status = 'OpenSCQ30 JSON copied');
+                      },
+                    ),
+                    AppButton(
+                      label: 'Save File',
+                      icon: Icons.save_alt_rounded,
+                      primary: false,
+                      onPressed: () async {
+                        final safeName = name
+                            .replaceAll(RegExp(r'[^a-zA-Z0-9_\-]+'), '_')
+                            .toLowerCase();
+                        final saved = await saveTextFile(
+                          fileName: '${safeName.isEmpty ? 'eq' : safeName}.json',
+                          content: jsonExport,
+                          dialogTitle: 'Save EQ Profile',
+                        );
+                        if (saved) {
+                          setModalState(() => status = 'Saved to file');
+                        }
+                      },
+                    ),
                   ],
                 ),
               ],
             ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showImportExportSheet(
+      BuildContext context, DeviceStateSnapshot device) {
+    final initialEq = device.setting('volumeAdjustments');
+    if (initialEq is! EqualizerSetting) return;
+    final initialExportSelect =
+        device.setting('exportCustomEqualizerProfiles');
+    if (initialExportSelect is MultiSelectSetting &&
+        initialExportSelect.values.isEmpty &&
+        initialExportSelect.select.options.isNotEmpty) {
+      unawaited(widget.controller.updateSetting(
+        'exportCustomEqualizerProfiles',
+        encodeSettingValue('stringVec', initialExportSelect.select.options),
+      ));
+    }
+
+    final importController = TextEditingController();
+    final nameController = TextEditingController(text: 'Imported EQ');
+    var feedback = '';
+
+    showAppSheet<void>(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: widget.controller,
+        builder: (context, _) {
+          final liveDevice = widget.controller.activeDevice ?? device;
+          final eq = liveDevice.setting('volumeAdjustments');
+          if (eq is! EqualizerSetting) return const SizedBox.shrink();
+          final exportSelect =
+              liveDevice.setting('exportCustomEqualizerProfiles');
+          final exportSetting =
+              liveDevice.setting('exportCustomEqualizerProfilesOutput');
+          final exportText =
+              exportSetting is InformationSetting ? exportSetting.value : '';
+          final hasExportableProfiles =
+              exportText.isNotEmpty && exportText.trim() != '[]';
+          final hasNativeImport =
+              liveDevice.setting('importCustomEqualizerProfiles') != null;
+
+          return StatefulBuilder(
+            builder: (context, setModalState) {
+              final cs = Theme.of(context).colorScheme;
+              final tt = Theme.of(context).textTheme;
+              final parsed = parseEqualizerImport(
+                importController.text,
+                eq.spec,
+                defaultName: nameController.text.trim().isEmpty
+                    ? 'Imported EQ'
+                    : nameController.text.trim(),
+              );
+              final preview = parsed.isNotEmpty ? parsed.first : null;
+              final previewBands = preview?.toScaledInts(eq.spec);
+
+              return SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Import / Export EQ',
+                      style:
+                          tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    if (exportSelect is MultiSelectSetting &&
+                        exportSelect.select.options.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Export Custom Profiles',
+                        style:
+                            tt.labelLarge?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (var i = 0;
+                              i < exportSelect.select.options.length;
+                              i++)
+                            Builder(
+                              builder: (context) {
+                                final opt = exportSelect.select.options[i];
+                                final selected =
+                                    exportSelect.values.contains(opt);
+                                return FilterChip(
+                                  label: Text(exportSelect.select.labelAt(i)),
+                                  selected: selected,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (on) {
+                                    final next =
+                                        List<String>.of(exportSelect.values);
+                                    if (on) {
+                                      if (!next.contains(opt)) next.add(opt);
+                                    } else {
+                                      next.remove(opt);
+                                    }
+                                    widget.controller.updateSetting(
+                                      'exportCustomEqualizerProfiles',
+                                      encodeSettingValue('stringVec', next),
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (hasExportableProfiles) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          exportText,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          AppButton(
+                            label: 'Copy',
+                            icon: Icons.copy_rounded,
+                            primary: false,
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: exportText),
+                              );
+                              setModalState(
+                                () => feedback = 'Exported JSON copied',
+                              );
+                            },
+                          ),
+                          AppButton(
+                            label: 'Save File',
+                            icon: Icons.save_alt_rounded,
+                            primary: false,
+                            onPressed: () async {
+                              final saved = await saveTextFile(
+                                fileName: 'opensc-eq-profiles.json',
+                                content: exportText,
+                                dialogTitle: 'Export EQ Profiles',
+                              );
+                              if (saved) {
+                                setModalState(
+                                  () => feedback = 'Exported profiles saved',
+                                );
+                              }
+                            },
+                          ),
+                          if (AndroidRfcommChannel.isSupported)
+                            AppButton(
+                              label: 'Share',
+                              icon: Icons.share_rounded,
+                              primary: false,
+                              onPressed: () => AndroidRfcommChannel.shareText(
+                                exportText,
+                                subject: 'OpenSC EQ Profiles',
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Import EQ',
+                            style: tt.labelLarge
+                                ?.copyWith(color: cs.onSurfaceVariant),
+                          ),
+                        ),
+                        AppButton(
+                          label: 'From File',
+                          icon: Icons.folder_open_rounded,
+                          primary: false,
+                          onPressed: () async {
+                            final picked = await pickTextFile(
+                              dialogTitle: 'Import EQ File',
+                              allowedExtensions: const [
+                                'txt',
+                                'json',
+                                'csv',
+                                'eq',
+                              ],
+                            );
+                            if (picked == null) return;
+                            final stem = picked.name
+                                .replaceFirst(RegExp(r'\.[^.]+$'), '')
+                                .trim();
+                            setModalState(() {
+                              importController.text = picked.content;
+                              if (stem.isNotEmpty) {
+                                nameController.text = stem;
+                              }
+                              feedback = 'Loaded ${picked.name}';
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        AppButton(
+                          label: 'Paste',
+                          icon: Icons.content_paste_rounded,
+                          primary: false,
+                          onPressed: () async {
+                            final clip =
+                                await Clipboard.getData(Clipboard.kTextPlain);
+                            final text = clip?.text;
+                            if (text != null && text.trim().isNotEmpty) {
+                              setModalState(() {
+                                importController.text = text;
+                                feedback = 'Pasted from clipboard';
+                              });
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Supports AutoEQ / Wavelet GraphicEQ, EqualizerAPO Parametric, Poweramp JSON, OpenSCQ30 JSON, OpenSC share links, or CSV',
+                      style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 8),
+                    AppTextField(
+                      controller: importController,
+                      maxLines: 4,
+                      monospace: true,
+                      hintText:
+                          'GraphicEQ: 25 -1.2; 100 2.0; ...  or  opensc://v1/...',
+                      onChanged: (_) => setModalState(() {}),
+                    ),
+                    if (feedback.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        feedback,
+                        style: tt.labelSmall?.copyWith(
+                          color: cs.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (preview != null && previewBands != null) ...[
+                      const SizedBox(height: 12),
+                      AppCard(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    parsed.length > 1
+                                        ? '${parsed.length} profiles • ${preview.formatLabel}'
+                                        : preview.formatLabel,
+                                    style: tt.labelMedium?.copyWith(
+                                      color: cs.primary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${eq.spec.bandHz.length} bands',
+                                  style: tt.labelSmall
+                                      ?.copyWith(color: cs.onSurfaceVariant),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              height: 64,
+                              width: double.infinity,
+                              child: CustomPaint(
+                                painter: EqCurvePainter(
+                                  values: previewBands,
+                                  min: eq.spec.min,
+                                  max: eq.spec.max,
+                                  lineColor: cs.primary,
+                                  fillColor: cs.primary.withValues(alpha: 0.16),
+                                  gridColor: cs.outlineVariant
+                                      .withValues(alpha: 0.25),
+                                  nodeFill: cs.surface,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (parsed.length == 1) ...[
+                        const SizedBox(height: 10),
+                        AppTextField(
+                          controller: nameController,
+                          hintText: 'Profile name',
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        AppButton(
+                          label: 'Close',
+                          primary: false,
+                          onPressed: () => Navigator.of(ctx).pop(),
+                        ),
+                        if (previewBands != null) ...[
+                          const SizedBox(width: 8),
+                          AppButton(
+                            label: 'Apply',
+                            primary: !hasNativeImport,
+                            onPressed: () {
+                              _pushUndo(eq.values);
+                              setState(() {
+                                _clearBypass();
+                                _draftBands = previewBands;
+                                _resetPreamp();
+                              });
+                              widget.controller.updateSetting(
+                                'volumeAdjustments',
+                                encodeSettingValue('i16Vec', previewBands),
+                              );
+                              Navigator.of(ctx).pop();
+                            },
+                          ),
+                        ],
+                        if (hasNativeImport && parsed.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          AppButton(
+                            label: parsed.length > 1
+                                ? 'Import (${parsed.length})'
+                                : 'Save Profile',
+                            icon: Icons.download_rounded,
+                            onPressed: () {
+                              final profiles = parsed.length == 1
+                                  ? [
+                                      ParsedEqProfile(
+                                        name: nameController.text.trim().isEmpty
+                                            ? parsed.first.name
+                                            : nameController.text.trim(),
+                                        dbValues: parsed.first.dbValues,
+                                        formatLabel: parsed.first.formatLabel,
+                                      ),
+                                    ]
+                                  : parsed;
+                              final encoded =
+                                  ParsedEqProfile.encodeOpenScq30Json(
+                                profiles,
+                                eq.spec,
+                              );
+                              widget.controller.updateSetting(
+                                'importCustomEqualizerProfiles',
+                                encodeSettingValue('string', encoded),
+                              );
+                              Navigator.of(ctx).pop();
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
           );
         },
       ),
@@ -927,6 +1632,96 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
       importController.dispose();
       nameController.dispose();
     });
+  }
+}
+
+class _ExactDbSheetBody extends StatefulWidget {
+  const _ExactDbSheetBody({
+    required this.freqHz,
+    required this.currentValue,
+    required this.spec,
+    required this.onApply,
+  });
+
+  final int freqHz;
+  final int currentValue;
+  final EqualizerSpec spec;
+  final ValueChanged<int> onApply;
+
+  @override
+  State<_ExactDbSheetBody> createState() => _ExactDbSheetBodyState();
+}
+
+class _ExactDbSheetBodyState extends State<_ExactDbSheetBody> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: (widget.currentValue / widget.spec.scale)
+        .toStringAsFixed(widget.spec.fractionDigits.clamp(0, 2)),
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final freqLabel = widget.freqHz >= 1000
+        ? '${(widget.freqHz / 1000).toStringAsFixed(widget.freqHz % 1000 == 0 ? 0 : 1)} kHz'
+        : '${widget.freqHz} Hz';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Set $freqLabel Gain',
+          style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Range: ${widget.spec.minDb.toStringAsFixed(1)} to +${widget.spec.maxDb.toStringAsFixed(1)} dB',
+          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        const SizedBox(height: 12),
+        AppTextField(
+          controller: _ctrl,
+          hintText: '0.0',
+          autofocus: true,
+          monospace: true,
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            AppButton(
+              label: 'Cancel',
+              primary: false,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(width: 8),
+            AppButton(
+              label: 'Apply',
+              onPressed: () {
+                final parsed = double.tryParse(_ctrl.text.trim());
+                if (parsed != null && parsed.isFinite) {
+                  final scaled = (parsed.clamp(
+                            widget.spec.minDb,
+                            widget.spec.maxDb,
+                          ) *
+                          widget.spec.scale)
+                      .round()
+                      .clamp(widget.spec.min, widget.spec.max);
+                  widget.onApply(scaled);
+                }
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
@@ -1195,6 +1990,8 @@ class _VerticalBandControl extends StatelessWidget {
     required this.readOnly,
     required this.onChanged,
     required this.onChangeEnd,
+    this.onReset,
+    this.onExactEdit,
   });
 
   final int freqHz;
@@ -1205,6 +2002,8 @@ class _VerticalBandControl extends StatelessWidget {
   final bool readOnly;
   final ValueChanged<int> onChanged;
   final ValueChanged<int> onChangeEnd;
+  final VoidCallback? onReset;
+  final VoidCallback? onExactEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -1217,13 +2016,26 @@ class _VerticalBandControl extends StatelessWidget {
 
     return Column(
       children: [
-        Text(
-          dbText,
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
-            color: value == 0 ? cs.onSurfaceVariant : cs.primary,
+        GestureDetector(
+          onTap: onReset,
+          onLongPress: onExactEdit,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            decoration: BoxDecoration(
+              color: onReset == null
+                  ? Colors.transparent
+                  : cs.primaryContainer.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              dbText,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: value == 0 ? cs.onSurfaceVariant : cs.primary,
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 4),
