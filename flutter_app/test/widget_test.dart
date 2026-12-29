@@ -1151,6 +1151,56 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 200));
   });
+
+  testWidgets('EqualizerScreen offers Save on unsaved custom EQ and Save + Save As after editing a saved profile',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = AppController(repository: DemoFallbackRepository());
+    await controller.initialize(enablePolling: false);
+    await controller.pairAndConnect(
+      macAddress: '00:11:22:33:44:55',
+      model: 'SoundcoreA3947',
+      isDemo: true,
+    );
+    // Start on an unsaved custom EQ curve (no preset or custom profile active)
+    await controller.updateSetting(
+      'volumeAdjustments',
+      encodeSettingValue('i16Vec', [15, 5, 0, 0, 0, 0, 5, 10]),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: EqualizerScreen(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+
+    // Unsaved custom curve shows Save chip in Frequency Response card
+    expect(find.widgetWithText(ActionChip, 'Save'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Save As'), findsNothing);
+
+    // Select saved profile "Warm Vocal", then tweak a band -> Modified + Save + Save As
+    await controller.updateSetting(
+      'customEqualizerProfile',
+      encodeSettingValue('string', 'Warm Vocal'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ActionChip, 'Save'), findsNothing);
+
+    await tester.tap(find.text('Normalize'));
+    await tester.pumpAndSettle();
+    expect(find.text('Warm Vocal • Modified'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Save'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Save As'), findsOneWidget);
+
+    // One-tap Save updates Warm Vocal and clears Modified state
+    await tester.tap(find.widgetWithText(ActionChip, 'Save'));
+    await tester.pumpAndSettle();
+    final custom = controller.activeDevice!.setting('customEqualizerProfile')
+        as ModifiableSelectSetting;
+    expect(custom.value, 'Warm Vocal');
+    expect(find.text('Warm Vocal • Modified'), findsNothing);
+
+    controller.dispose();
+  });
 }
 
 class _OnboardingFailRepo extends DemoFallbackRepository {

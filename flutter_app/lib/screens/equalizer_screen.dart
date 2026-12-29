@@ -62,6 +62,7 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
   List<int>? _bypassSavedPreampBase;
   int _bypassSavedPreampOffset = 0;
   List<int>? _dragStartBands;
+  String? _editingProfileName;
 
   static String _preampOffsetKey(String mac) => 'eq_preamp_offset_$mac';
   static String _preampBaseKey(String mac) => 'eq_preamp_base_$mac';
@@ -192,6 +193,7 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
         _preampOffset = 0;
         _undoStack.clear();
         _clearBypass();
+        _editingProfileName = null;
         unawaited(_loadPreampFor(device.macAddress, eq));
       } else if (!listEquals(_lastBackendBands, eq.values)) {
         final echoedDraft = listEquals(_draftBands, eq.values);
@@ -209,6 +211,21 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
       _preampOffset = 0;
       _undoStack.clear();
       _clearBypass();
+      _editingProfileName = null;
+    }
+
+    if (customSetting is ModifiableSelectSetting) {
+      if (customSetting.value != null) {
+        _editingProfileName = customSetting.value;
+      } else if (_editingProfileName != null &&
+          !customSetting.select.options.contains(_editingProfileName)) {
+        _editingProfileName = null;
+      }
+    } else {
+      _editingProfileName = null;
+    }
+    if (presetSetting is PresetEqSelectSetting && presetSetting.value != null) {
+      _editingProfileName = null;
     }
 
     final bands = eq is EqualizerSetting
@@ -217,13 +234,25 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
             : eq.values)
         : const <int>[];
 
+    final isModifiedCustom = customSetting is ModifiableSelectSetting &&
+        customSetting.value == null &&
+        _editingProfileName != null &&
+        !_isBypassed;
+    final isUnsavedCustom = customSetting is ModifiableSelectSetting &&
+        customSetting.value == null &&
+        (presetSetting is! PresetEqSelectSetting ||
+            presetSetting.value == null) &&
+        !_isBypassed;
+
     final activeProfileName = presetSetting is PresetEqSelectSetting &&
             presetSetting.value != null
         ? presetSetting.select.labelFor(presetSetting.value!)
         : customSetting is ModifiableSelectSetting &&
                 customSetting.value != null
             ? customSetting.select.labelFor(customSetting.value!)
-            : 'Custom Curve';
+            : isModifiedCustom
+                ? customSetting.select.labelFor(_editingProfileName!)
+                : 'Custom Curve';
 
     void commitBands(List<int> nextBands, {bool recordUndo = true}) {
       if (recordUndo) _pushUndo(bands);
@@ -303,12 +332,16 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                         Text(
                           _isBypassed
                               ? '$activeProfileName • Bypassed (Flat)'
-                              : activeProfileName,
+                              : isModifiedCustom
+                                  ? '$activeProfileName • Modified'
+                                  : activeProfileName,
                           style: tt.bodySmall?.copyWith(
-                            color: _isBypassed
+                            color: (_isBypassed || isModifiedCustom)
                                 ? cs.primary
                                 : cs.onSurfaceVariant,
-                            fontWeight: _isBypassed ? FontWeight.w600 : null,
+                            fontWeight: (_isBypassed || isModifiedCustom)
+                                ? FontWeight.w600
+                                : null,
                           ),
                         ),
                       ],
@@ -337,6 +370,62 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
+                    if (isModifiedCustom)
+                      ActionChip(
+                        avatar: Icon(
+                          Icons.save_rounded,
+                          size: 16,
+                          color: cs.onPrimaryContainer,
+                        ),
+                        backgroundColor: cs.primaryContainer,
+                        label: Text(
+                          'Save',
+                          style: TextStyle(
+                            color: cs.onPrimaryContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          final target = _editingProfileName!;
+                          widget.controller.updateSetting(
+                            'customEqualizerProfile',
+                            encodeSettingValue('modifiableSelectCommand', {
+                              'type': 'add',
+                              'name': target,
+                            }),
+                          );
+                          showAppSnackBar(context, 'Updated "$target"');
+                        },
+                      ),
+                    if (isModifiedCustom)
+                      ActionChip(
+                        avatar: const Icon(Icons.save_as_rounded, size: 16),
+                        label: const Text('Save As'),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _showSaveCustomProfileSheet(
+                          context,
+                          initialName: '$activeProfileName Copy',
+                        ),
+                      )
+                    else if (isUnsavedCustom)
+                      ActionChip(
+                        avatar: Icon(
+                          Icons.save_rounded,
+                          size: 16,
+                          color: cs.onPrimaryContainer,
+                        ),
+                        backgroundColor: cs.primaryContainer,
+                        label: Text(
+                          'Save',
+                          style: TextStyle(
+                            color: cs.onPrimaryContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _showSaveCustomProfileSheet(context),
+                      ),
                     ActionChip(
                       avatar: const Icon(Icons.undo_rounded, size: 16),
                       label: const Text('Undo'),
@@ -980,59 +1069,27 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
     );
   }
 
-  void _showSaveCustomProfileSheet(BuildContext context) {
-    final textController = TextEditingController();
+  void _showSaveCustomProfileSheet(
+    BuildContext context, {
+    String? initialName,
+  }) {
     showAppSheet<void>(
       context: context,
-      builder: (ctx) {
-        final tt = Theme.of(ctx).textTheme;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Save Custom EQ Profile',
-              style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            AppTextField(
-              controller: textController,
-              hintText: 'Profile name',
-              autofocus: true,
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                AppButton(
-                  label: 'Cancel',
-                  primary: false,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                const SizedBox(width: 10),
-                AppButton(
-                  label: 'Save Profile',
-                  onPressed: () {
-                    final name = textController.text.trim();
-                    if (name.isNotEmpty) {
-                      widget.controller.updateSetting(
-                        'customEqualizerProfile',
-                        encodeSettingValue('modifiableSelectCommand', {
-                          'type': 'add',
-                          'name': name,
-                        }),
-                      );
-                      showAppSnackBar(context, 'Saved profile "$name"');
-                    }
-                    Navigator.of(ctx).pop();
-                  },
-                ),
-              ],
-            ),
-          ],
-        );
-      },
-    ).whenComplete(textController.dispose);
+      builder: (ctx) => _SaveCustomProfileSheetBody(
+        initialName: initialName,
+        onSave: (name) {
+          setState(() => _editingProfileName = name);
+          widget.controller.updateSetting(
+            'customEqualizerProfile',
+            encodeSettingValue('modifiableSelectCommand', {
+              'type': 'add',
+              'name': name,
+            }),
+          );
+          showAppSnackBar(context, 'Saved profile "$name"');
+        },
+      ),
+    );
   }
 
   void _showEditCustomProfileSheet(
@@ -1632,6 +1689,77 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
       importController.dispose();
       nameController.dispose();
     });
+  }
+}
+
+class _SaveCustomProfileSheetBody extends StatefulWidget {
+  const _SaveCustomProfileSheetBody({
+    this.initialName,
+    required this.onSave,
+  });
+
+  final String? initialName;
+  final ValueChanged<String> onSave;
+
+  @override
+  State<_SaveCustomProfileSheetBody> createState() =>
+      _SaveCustomProfileSheetBodyState();
+}
+
+class _SaveCustomProfileSheetBodyState
+    extends State<_SaveCustomProfileSheetBody> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialName ?? '');
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          widget.initialName != null
+              ? 'Save Profile As'
+              : 'Save Custom EQ Profile',
+          style: tt.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 12),
+        AppTextField(
+          controller: _ctrl,
+          hintText: 'Profile name',
+          autofocus: true,
+        ),
+        const SizedBox(height: 16),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            AppButton(
+              label: 'Cancel',
+              primary: false,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(width: 10),
+            AppButton(
+              label: 'Save Profile',
+              onPressed: () {
+                final name = _ctrl.text.trim();
+                if (name.isNotEmpty) {
+                  widget.onSave(name);
+                }
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
